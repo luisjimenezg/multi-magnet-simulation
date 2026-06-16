@@ -312,40 +312,25 @@ Each CSV has the same columns as a manual export: `step_index`, `phys_value`, `s
 
 ---
 
-## Validation against Magpylib
+## Backend tests
 
-`compare_magpylib.py` cross-checks the tool's cylinder field model against
-[Magpylib](https://magpylib.readthedocs.io), which provides analytic closed-form fields for
-permanent magnets. The tool models a cylinder as a lateral surface solenoid and integrates
-Biot–Savart numerically; Magpylib solves the same physical object analytically, so the two should
-agree closely.
+`test_backend.py` verifies that `server.build_sources` correctly maps each shape and polarization
+to the right Magpylib sources by checking analytic properties — not by comparing to an independent
+reference implementation (Magpylib *is* the runtime, so any such comparison would be circular).
 
-The script runs the **actual `bCylinder` JavaScript extracted verbatim from `index.html`** inside
-Chromium (via Playwright) — no Python re-implementation — and compares it to Magpylib at a sweep of
-on-axis and off-axis observer points for the reference magnet (Br 1320 mT, ⌀8 × 3 mm).
+The tests cover:
 
-### Requirements
-
-```bash
-pip install magpylib        # Playwright + Chromium already required by automate_export.py
-```
-
-`magpylib` is an **optional validation-only dependency** — it is not needed to run the app.
-
-### Running
-
-```bash
-python compare_magpylib.py
-```
-
-It prints a per-point comparison table (B_tool vs B_magpylib, absolute and relative error) and a
-PASS/FAIL verdict against a 1.5% tolerance. In practice the agreement is ~0.000% (sub-0.001 mT
-difference). It also previews Magpylib `Cuboid` (rectangular) and `CylinderSegment` (ring) fields.
-
-`test_backend.py` is the migration regression guard: it runs the backend's actual source-construction
-path (`server.build_sources`) for the reference cylinder and asserts it matches `bCylinder` within the
-same tolerance — proving the move to the Magpylib backend did not change the original field values.
+| # | What is tested | How |
+|---|---------------|-----|
+| 1–4 | Axial cylinder, cuboid, ring — on-axis field is along +Z | Symmetry: Bx = By = 0 on the magnet axis |
+| 2 | Diametric cylinder — on-axis field is transverse | Symmetry: Bz = 0 on the Z-axis |
+| 5 | Ring radial `polePairs=1` == full diametric ring | Equivalence: two half-rings with identical polarization sum to one full ring |
+| 6–7 | Sphere diametric — transverse on-axis field; exact 1/r³ dipole falloff | A uniformly magnetised sphere produces an exact dipole field outside |
+| 8–9 | `poleSplit` — source count doubles; half-sources at ±h/4 | Geometry: count and position of the Magpylib sources created |
+| 10 | `poleSplit` far-field falls off faster than non-split | Falloff exponent: B(50)/B(100) ≈ 8 (dipole) for non-split, ≈ 16 (quadrupole) for split |
 
 ```bash
 python test_backend.py
 ```
+
+All 27 checks print `[PASS]` or `[FAIL]` and the script exits non-zero on any failure.

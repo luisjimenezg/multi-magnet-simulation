@@ -69,7 +69,7 @@ Sections in order:
 - Units: mT in → mT out (field is linear in polarization, scale-invariant in length — no conversion factor). v5 `polarization=` / v4 `magnetization=` fallback.
 - One `Collection`, `getB(observers)` over the path → shape `(nSteps, nSensors, 3)`, projected per sensor.
 
-The retained in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are the original cylinder reference (validation only). `compare_magpylib.py` checks `bCylinder` vs Magpylib; `test_backend.py` checks `server.build_sources` vs `bCylinder`.
+The retained in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are the original cylinder reference (validation only, not called at runtime). `test_backend.py` tests `server.build_sources` using analytic properties (symmetry, equivalences, falloff exponents) — not against `bCylinder`, since Magpylib is now the runtime and any such comparison would be circular.
 
 **3D visualization** — Three.js r170 via ES module importmap. Z-up convention (`camera.up = (0,0,1)`). Camera starts at `(30,-40,25)`. Grid lies in XY plane (`GridHelper` rotated `PI/2` around X). Corner axes gizmo rendered via scissor test in bottom-left 120×120 px with `axesScene`/`axesCamera`. `makeMagnetMesh` renders:
 - cylinder → `CylinderGeometry` (rotateX PI/2 so axis is +Z); cuboid → `BoxGeometry`; ring axial → `ExtrudeGeometry` of holed `Shape`; sphere → `SphereGeometry`
