@@ -980,10 +980,10 @@
     let renderer, camera, controls, scene, fixtureGroup, sensorGroup, axesScene, axesCamera;
 
     // Shared materials — created once after THREE is available
-    const matNorth   = new THREE.MeshLambertMaterial({ color: 0xdd2222 });
-    const matSouth   = new THREE.MeshLambertMaterial({ color: 0x2244cc });
-    const matNeutral = new THREE.MeshLambertMaterial({ color: 0x8890a0 });
+    const matPole    = new THREE.MeshLambertMaterial({ vertexColors: true });   // pole-colored magnets
     const matSensor  = new THREE.MeshBasicMaterial({ color: 0x00ffaa, side: THREE.DoubleSide });
+    const POLE_NORTH = new THREE.Color(0xdd2222);   // red
+    const POLE_SOUTH = new THREE.Color(0x2244cc);   // blue
 
     function makeAxisLabel(text, color) {
       const canvas = document.createElement('canvas');
@@ -1063,50 +1063,98 @@
       camera.updateProjectionMatrix();
     }
 
-    function makeMagnetMesh(m) {
-      // Mesh axis is +Y (Three.js cylinder convention); the group then rotates +Y onto northPole.
-      const shape = m.shape || 'cylinder';
-      const axial = (m.polarization || 'axial') === 'axial';
-      const group = new THREE.Group();
+    function paintPoles(geom, dir) {
+      // Vertex-color a geometry (built in the magnet local +Z frame) by the sign of
+      // (vertex position · magnetization direction): north end red, south end blue,
+      // blending across the transition. Works for axial (split along axis), diametric
+      // (transverse split), and each radial-multipole sector (near-solid alternating).
+      const pos = geom.attributes.position;
+      const d = new THREE.Vector3(dir.x, dir.y, dir.z);
+      if (d.lengthSq() < 1e-9) d.set(0, 0, 1); else d.normalize();
 
-      if (shape === 'ring') {
-        const ri = m.innerDiameter / 2, ro = m.outerDiameter / 2, h = m.height;
-        const sh = new THREE.Shape();
-        sh.absarc(0, 0, ro, 0, Math.PI * 2, false);
-        const hole = new THREE.Path();
-        hole.absarc(0, 0, Math.max(ri, 0.01), 0, Math.PI * 2, true);
-        sh.holes.push(hole);
-        const geom = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
-        geom.translate(0, 0, -h / 2);
-        geom.rotateX(-Math.PI / 2);           // extrusion axis +Z -> +Y
-        group.add(new THREE.Mesh(geom, axial ? matNorth : matNeutral));
-      } else if (shape === 'cuboid') {
-        if (axial) {
-          const half = m.sz / 2;
-          const g = new THREE.BoxGeometry(m.sx, half, m.sy);
-          const n = new THREE.Mesh(g, matNorth); n.position.y =  half / 2;
-          const s = new THREE.Mesh(g, matSouth); s.position.y = -half / 2;
-          group.add(n, s);
-        } else {
-          group.add(new THREE.Mesh(new THREE.BoxGeometry(m.sx, m.sz, m.sy), matNeutral));
-        }
-      } else { // cylinder
-        const r = m.diameter / 2;
-        if (axial) {
-          const half = m.height / 2;
-          const g = new THREE.CylinderGeometry(r, r, half, 24);
-          const n = new THREE.Mesh(g, matNorth); n.position.y =  half / 2;
-          const s = new THREE.Mesh(g, matSouth); s.position.y = -half / 2;
-          group.add(n, s);
-        } else {
-          group.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, m.height, 24), matNeutral));
-        }
+      const proj = new Float64Array(pos.count);
+      let maxAbs = 1e-6;
+      for (let i = 0; i < pos.count; i++) {
+        const p = pos.getX(i) * d.x + pos.getY(i) * d.y + pos.getZ(i) * d.z;
+        proj[i] = p;
+        if (Math.abs(p) > maxAbs) maxAbs = Math.abs(p);
       }
 
-      // Align mesh Y-axis with north-pole direction
+      const colors = new Float32Array(pos.count * 3);
+      const c = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const u = (Math.tanh(4 * proj[i] / maxAbs) + 1) / 2;  // 0 = south, 1 = north
+        c.copy(POLE_SOUTH).lerp(POLE_NORTH, u);
+        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      }
+      geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return geom;
+    }
+
+    function ringSectorGeom(ri, ro, h, a0, a1) {
+      // Annular sector (ri..ro, angles a0..a1) extruded along +Z, centered on z.
+      const sh = new THREE.Shape();
+      sh.moveTo(ro * Math.cos(a0), ro * Math.sin(a0));
+      sh.absarc(0, 0, ro, a0, a1, false);
+      sh.lineTo(ri * Math.cos(a1), ri * Math.sin(a1));
+      sh.absarc(0, 0, ri, a1, a0, true);
+      sh.lineTo(ro * Math.cos(a0), ro * Math.sin(a0));
+      const seg = Math.max(6, Math.ceil((a1 - a0) / (Math.PI / 24)));
+      const geom = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: seg });
+      geom.translate(0, 0, -h / 2);
+      return geom;
+    }
+
+    function makeMagnetMesh(m) {
+      // Geometry is built in the magnet LOCAL frame (+Z = axis), pole-colored by the local
+      // magnetization, then the group rotates local +Z onto northPole using the SAME rotation
+      // as magnetLocalToFixture — so the displayed poles match the simulated field.
+      const shape = m.shape || 'cylinder';
+      const pol   = m.polarization || 'axial';
+      const group = new THREE.Group();
+
+      if (shape === 'ring' && pol === 'radial') {
+        const ri = Math.max(m.innerDiameter / 2, 0.01), ro = m.outerDiameter / 2, h = m.height;
+        const p = Math.max(1, Math.floor(m.polePairs || 1));
+        const nseg = 2 * p;
+        const base = (m.polAngle || 0) * Math.PI / 180;
+        for (let k = 0; k < nseg; k++) {
+          const a0 = k * 2 * Math.PI / nseg, a1 = (k + 1) * 2 * Math.PI / nseg;
+          const theta = (a0 + a1) / 2 + base;
+          const sign  = (k % 2 === 0) ? 1 : -1;
+          const dir   = new THREE.Vector3(Math.cos(theta), Math.sin(theta), 0).multiplyScalar(sign);
+          group.add(new THREE.Mesh(paintPoles(ringSectorGeom(ri, ro, h, a0, a1), dir), matPole));
+        }
+      } else {
+        let geom;
+        if (shape === 'ring') {
+          const ri = Math.max(m.innerDiameter / 2, 0.01), ro = m.outerDiameter / 2, h = m.height;
+          const sh = new THREE.Shape();
+          sh.absarc(0, 0, ro, 0, Math.PI * 2, false);
+          const hole = new THREE.Path();
+          hole.absarc(0, 0, ri, 0, Math.PI * 2, true);
+          sh.holes.push(hole);
+          geom = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
+          geom.translate(0, 0, -h / 2);
+        } else if (shape === 'cuboid') {
+          geom = new THREE.BoxGeometry(m.sx, m.sy, m.sz);   // sz is the axis (local +Z)
+        } else { // cylinder
+          const r = m.diameter / 2;
+          geom = new THREE.CylinderGeometry(r, r, m.height, 32);
+          geom.rotateX(Math.PI / 2);                        // cylinder axis +Y -> +Z
+        }
+        // Local magnetization direction: axial = +Z, diametric = transverse at polAngle.
+        const a = (m.polAngle || 0) * Math.PI / 180;
+        const dir = pol === 'axial'
+          ? new THREE.Vector3(0, 0, 1)
+          : new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+        group.add(new THREE.Mesh(paintPoles(geom, dir), matPole));
+      }
+
+      // Align local +Z with north-pole direction (matches magnetLocalToFixture)
       const npDir = new THREE.Vector3(m.northPole.x, m.northPole.y, m.northPole.z);
       if (npDir.lengthSq() > 1e-10) {
-        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), npDir.normalize());
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), npDir.normalize());
       }
       group.position.set(m.position.x, m.position.y, m.position.z);
       return group;
