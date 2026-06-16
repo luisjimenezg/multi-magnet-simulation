@@ -51,6 +51,9 @@ def build_sources(mag):
     All sources share the magnet's per-step world pose path. Polarization is
     expressed in the magnet local frame (local +Z = magnet axis, matching the
     browser's magnetLocalToFixture); Magpylib then applies the world pose.
+
+    pieces is a list of (Magpylib source, local_offset) where local_offset is a
+    3-vector in the magnet local frame (non-zero only for axially-split ring halves).
     """
     Br = float(mag["Br"])
     shape = mag.get("shape", "cylinder")
@@ -64,17 +67,24 @@ def build_sources(mag):
     def diametric():
         return (Br * math.cos(pol_angle), Br * math.sin(pol_angle), 0.0)
 
-    srcs = []
+    ZERO = np.zeros(3)
+    pieces = []  # list of (Magpylib source, local_offset np.ndarray)
+
     if shape == "cylinder":
         d = float(dims["diameter"])
         h = float(dims["height"])
         pol = axial() if pol_mode == "axial" else diametric()
-        srcs.append(_make_source(magpy.magnet.Cylinder, pol, dimension=(d, h)))
+        pieces.append((_make_source(magpy.magnet.Cylinder, pol, dimension=(d, h)), ZERO))
 
     elif shape == "cuboid":
         sx, sy, sz = float(dims["sx"]), float(dims["sy"]), float(dims["sz"])
         pol = axial() if pol_mode == "axial" else diametric()
-        srcs.append(_make_source(magpy.magnet.Cuboid, pol, dimension=(sx, sy, sz)))
+        pieces.append((_make_source(magpy.magnet.Cuboid, pol, dimension=(sx, sy, sz)), ZERO))
+
+    elif shape == "sphere":
+        d = float(dims["diameter"])
+        # Sphere is always diametric; polAngle sets the transverse direction.
+        pieces.append((_make_source(magpy.magnet.Sphere, diametric(), diameter=d), ZERO))
 
     elif shape == "ring":
         ri = float(dims["innerDiameter"]) / 2.0
@@ -82,26 +92,36 @@ def build_sources(mag):
         h = float(dims["height"])
         ri = max(ri, 1e-3)  # CylinderSegment requires a positive inner radius
         if pol_mode == "axial":
-            srcs.append(
-                _make_source(magpy.magnet.CylinderSegment, axial(), dimension=(ri, ro, h, 0, 360))
+            pieces.append(
+                (_make_source(magpy.magnet.CylinderSegment, axial(), dimension=(ri, ro, h, 0, 360)), ZERO)
             )
         else:
             # Radial multipole: 2*polePairs equal sectors, each uniformly magnetized in its
-            # local radial direction with alternating sign. polePairs=1 sums to a uniform
-            # transverse vector => a 2-pole diametric ring; polePairs=2 => one pole per quadrant.
-            # polAngle is applied as a rigid Z-spin on the orientation (see end block), so the
-            # sector polarizations are built in the unspun frame.
+            # local radial direction with alternating sign. polePairs=1 => 2-pole diametric ring.
+            # polAngle is applied as a rigid Z-spin on the orientation (end block), so sector
+            # polarizations are built in the unspun frame.
+            # poleSplit: each sector is halved axially; the bottom half has flipped polarity.
             p = max(1, int(mag.get("polePairs", 1)))
             nseg = 2 * p
+            pole_split = bool(mag.get("poleSplit", False))
+            h_seg = h / 2.0 if pole_split else h
             for k in range(nseg):
                 phi1 = k * 360.0 / nseg
                 phi2 = (k + 1) * 360.0 / nseg
                 theta = math.radians((phi1 + phi2) / 2.0)
                 sign = 1.0 if k % 2 == 0 else -1.0
-                pol = (sign * Br * math.cos(theta), sign * Br * math.sin(theta), 0.0)
-                srcs.append(
-                    _make_source(magpy.magnet.CylinderSegment, pol, dimension=(ri, ro, h, phi1, phi2))
-                )
+                pol_k      = (sign * Br * math.cos(theta),  sign * Br * math.sin(theta),  0.0)
+                pol_k_flip = (-sign * Br * math.cos(theta), -sign * Br * math.sin(theta), 0.0)
+                if pole_split:
+                    off_top = np.array([0.0, 0.0,  h_seg / 2.0])  # +h/4 in local frame
+                    off_bot = np.array([0.0, 0.0, -h_seg / 2.0])  # -h/4 in local frame
+                    pieces.append((_make_source(magpy.magnet.CylinderSegment, pol_k,
+                                               dimension=(ri, ro, h_seg, phi1, phi2)), off_top))
+                    pieces.append((_make_source(magpy.magnet.CylinderSegment, pol_k_flip,
+                                               dimension=(ri, ro, h_seg, phi1, phi2)), off_bot))
+                else:
+                    pieces.append((_make_source(magpy.magnet.CylinderSegment, pol_k,
+                                               dimension=(ri, ro, h, phi1, phi2)), ZERO))
     else:
         raise ValueError(f"unknown shape: {shape!r}")
 
@@ -110,16 +130,19 @@ def build_sources(mag):
     rot = Rotation.from_quat(quat)
 
     # For radial rings, polAngle spins the entire multipole pattern about the magnet axis.
-    # Build the spin in the local frame; compose with the world rotation so the sectors
-    # rotate as a rigid body — matching the display's qnp.multiply(qz) approach.
+    # Z-offsets (poleSplit) are invariant under Z-rotation so this compose order is correct.
     if shape == "ring" and pol_mode != "axial" and mag.get("polAngle", 0.0) != 0.0:
         spin = Rotation.from_euler("z", float(mag.get("polAngle", 0.0)), degrees=True)
         rot = rot * spin
 
-    for s in srcs:
-        s.position = pos
+    for s, local_off in pieces:
+        if np.any(local_off):
+            s.position = pos + rot.apply(local_off)  # (n, 3) broadcast
+        else:
+            s.position = pos
         s.orientation = rot
-    return srcs
+
+    return [s for s, _ in pieces]
 
 
 @app.post("/api/field")

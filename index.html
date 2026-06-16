@@ -425,10 +425,11 @@
 
     function defaultMagnet() {
       return { Br: 1000,
-               shape: 'cylinder',            // 'cylinder' | 'cuboid' | 'ring'
-               polarization: 'axial',        // 'axial' | 'diametric' (cyl/cuboid) | 'radial' (ring)
+               shape: 'cylinder',            // 'cylinder' | 'cuboid' | 'ring' | 'sphere'
+               polarization: 'axial',        // 'axial' | 'diametric' (cyl/cuboid/sphere) | 'radial' (ring)
                polAngle: 0,                  // transverse polarization azimuth (deg)
                polePairs: 1,                 // ring radial multipole: 2*polePairs sectors
+               poleSplit: false,             // ring radial: split each sector axially into 2 halves (flipped polarity)
                diameter: 5, height: 3,       // cylinder dims
                sx: 5, sy: 5, sz: 3,          // cuboid dims (sz = axis)
                innerDiameter: 3, outerDiameter: 6, // ring dims (+ height)
@@ -557,6 +558,7 @@
       // Shape-specific dimensions for the backend payload (mm).
       if (m.shape === 'cuboid') return { sx: m.sx, sy: m.sy, sz: m.sz };
       if (m.shape === 'ring')   return { innerDiameter: m.innerDiameter, outerDiameter: m.outerDiameter, height: m.height };
+      if (m.shape === 'sphere') return { diameter: m.diameter };
       return { diameter: m.diameter, height: m.height };
     }
 
@@ -579,7 +581,7 @@
 
       const magnets = state.magnets.map(m => ({
         shape: m.shape, polarization: m.polarization, Br: m.Br,
-        polAngle: m.polAngle, polePairs: m.polePairs,
+        polAngle: m.polAngle, polePairs: m.polePairs, poleSplit: m.poleSplit || false,
         dims: magnetDims(m), position: [], orientation: []
       }));
 
@@ -719,6 +721,12 @@
             <label>h${numInput(`magnets.${i}.height`, m.height, 0.5)}</label>
           </div>`;
       }
+      if (m.shape === 'sphere') {
+        return `<div class="sub-label">Dimensions (mm)</div>
+          <div class="scalar-row">
+            <label>⌀${numInput(`magnets.${i}.diameter`, m.diameter, 0.5)}</label>
+          </div>`;
+      }
       return `<div class="sub-label">Dimensions (mm)</div>
         <div class="scalar-row">
           <label>⌀${numInput(`magnets.${i}.diameter`, m.diameter, 0.5)}</label>
@@ -727,7 +735,17 @@
     }
 
     function polarizationRows(m, i) {
-      const isRing = m.shape === 'ring';
+      const isRing   = m.shape === 'ring';
+      const isSphere = m.shape === 'sphere';
+
+      // Sphere is always diametric — show a static label and just the pol-angle input.
+      if (isSphere) {
+        return `<div class="sub-label">Polarization — Diametric</div>
+          <div class="scalar-row">
+            <label>pol angle (°)${numInput(`magnets.${i}.polAngle`, m.polAngle, 1)}</label>
+          </div>`;
+      }
+
       const opts = isRing
         ? `<option value="axial"  ${m.polarization === 'axial'  ? 'selected' : ''}>Axial</option>
            <option value="radial" ${m.polarization === 'radial' ? 'selected' : ''}>Radial (multipole)</option>`
@@ -740,9 +758,18 @@
       if (isRing && m.polarization === 'radial') {
         extra.push(`<label>pole pairs${numInput(`magnets.${i}.polePairs`, m.polePairs, 1, 1)}</label>`);
       }
+      let extraHtml = extra.length
+        ? `<div class="scalar-row" style="margin-top:0.4rem;">${extra.join('')}</div>`
+        : '';
+      if (isRing && m.polarization === 'radial') {
+        extraHtml += `<label style="margin-top:0.5rem;display:flex;align-items:center;gap:0.5rem;cursor:pointer;">
+          <input type="checkbox" data-path="magnets.${i}.poleSplit" ${m.poleSplit ? 'checked' : ''}>
+          axial pole split
+        </label>`;
+      }
       return `<div class="sub-label">Polarization</div>
         <select data-magnet-select="magnets.${i}.polarization">${opts}</select>
-        ${extra.length ? `<div class="scalar-row" style="margin-top:0.4rem;">${extra.join('')}</div>` : ''}`;
+        ${extraHtml}`;
     }
 
     function buildMagnetItem(m, i) {
@@ -756,6 +783,7 @@
           <option value="cylinder" ${m.shape === 'cylinder' ? 'selected' : ''}>Cylinder</option>
           <option value="cuboid"   ${m.shape === 'cuboid'   ? 'selected' : ''}>Rectangular</option>
           <option value="ring"     ${m.shape === 'ring'     ? 'selected' : ''}>Ring</option>
+          <option value="sphere"   ${m.shape === 'sphere'   ? 'selected' : ''}>Sphere</option>
         </select>
         <div class="scalar-row" style="margin-top:0.4rem;">
           <label>Br (mT)${numInput(`magnets.${i}.Br`, m.Br, 10)}</label>
@@ -876,6 +904,11 @@
       sidebar.addEventListener('input', e => {
         const path = e.target.dataset.path;
         if (!path) return;
+        if (e.target.type === 'checkbox') {
+          setAtPath(state, path, e.target.checked);
+          notifyConfigChange();
+          return;
+        }
         const raw = e.target.value;
         if (raw === '' || raw === '-') return;
         const value = path.endsWith('.steps') ? parseInt(raw, 10) : parseFloat(raw);
@@ -930,8 +963,9 @@
           if (path.endsWith('.shape')) {
             // Coerce polarization to a value valid for the new shape.
             const mm = state.magnets[+path.split('.')[1]];
-            if (mm.shape === 'ring'  && mm.polarization === 'diametric') mm.polarization = 'axial';
-            if (mm.shape !== 'ring'  && mm.polarization === 'radial')    mm.polarization = 'axial';
+            if (mm.shape === 'sphere')                                    mm.polarization = 'diametric';
+            if (mm.shape === 'ring'   && mm.polarization === 'diametric') mm.polarization = 'axial';
+            if (mm.shape !== 'ring'   && mm.polarization === 'radial')    mm.polarization = 'axial';
           }
           renderSidebar();
           notifyConfigChange();
@@ -1091,8 +1125,8 @@
       return g;
     }
 
-    function ringSectorGeom(ri, ro, h, a0, a1) {
-      // Annular sector (ri..ro, angles a0..a1) extruded along +Z, centered on z.
+    function ringSectorGeom(ri, ro, h, a0, a1, zCenter = 0) {
+      // Annular sector (ri..ro, angles a0..a1) extruded along +Z, centered at zCenter.
       const sh = new THREE.Shape();
       sh.moveTo(ro * Math.cos(a0), ro * Math.sin(a0));
       sh.absarc(0, 0, ro, a0, a1, false);
@@ -1101,7 +1135,7 @@
       sh.lineTo(ro * Math.cos(a0), ro * Math.sin(a0));
       const seg = Math.max(6, Math.ceil((a1 - a0) / (Math.PI / 24)));
       const geom = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: seg });
-      geom.translate(0, 0, -h / 2);
+      geom.translate(0, 0, -h / 2 + zCenter);
       return geom;
     }
 
@@ -1114,18 +1148,29 @@
       const group = new THREE.Group();
 
       if (shape === 'ring' && pol === 'radial') {
-        // Solid alternating wedges — like slicing the ring with a knife, each sector one color.
+        // Solid alternating wedges — each sector one color per half (knife-cut look).
         const ri = Math.max(m.innerDiameter / 2, 0.01), ro = m.outerDiameter / 2, h = m.height;
         const p = Math.max(1, Math.floor(m.polePairs || 1));
         const nseg = 2 * p;
+        const split = m.poleSplit || false;
         for (let k = 0; k < nseg; k++) {
           const a0 = k * 2 * Math.PI / nseg, a1 = (k + 1) * 2 * Math.PI / nseg;
-          const mat = (k % 2 === 0) ? matNorth : matSouth;
-          group.add(new THREE.Mesh(ringSectorGeom(ri, ro, h, a0, a1), mat));
+          const matK    = (k % 2 === 0) ? matNorth : matSouth;
+          const matKflip = (k % 2 === 0) ? matSouth : matNorth;
+          if (split) {
+            // Each sector split axially: top half normal polarity, bottom half flipped.
+            group.add(new THREE.Mesh(ringSectorGeom(ri, ro, h / 2, a0, a1,  h / 4), matK));
+            group.add(new THREE.Mesh(ringSectorGeom(ri, ro, h / 2, a0, a1, -h / 4), matKflip));
+          } else {
+            group.add(new THREE.Mesh(ringSectorGeom(ri, ro, h, a0, a1), matK));
+          }
         }
       } else {
         let geom;
-        if (shape === 'ring') {
+        if (shape === 'sphere') {
+          const r = m.diameter / 2;
+          geom = new THREE.SphereGeometry(r, 32, 16);
+        } else if (shape === 'ring') {
           const ri = Math.max(m.innerDiameter / 2, 0.01), ro = m.outerDiameter / 2, h = m.height;
           const sh = new THREE.Shape();
           sh.absarc(0, 0, ro, 0, Math.PI * 2, false);
