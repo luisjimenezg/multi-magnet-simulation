@@ -1064,31 +1064,29 @@
     }
 
     function paintPoles(geom, dir) {
-      // Vertex-color a geometry (built in the magnet local +Z frame) by the sign of
-      // (vertex position · magnetization direction): north end red, south end blue,
-      // blending across the transition. Works for axial (split along axis), diametric
-      // (transverse split), and each radial-multipole sector (near-solid alternating).
-      const pos = geom.attributes.position;
+      // Pole-color a geometry (built in the magnet local +Z frame) by the sign of
+      // (triangle centroid · magnetization direction): north red, south blue, with a
+      // SHARP joint (each triangle is one solid color — no gradient). Geometry must be
+      // subdivided across the pole plane (see makeMagnetMesh) for a clean boundary.
+      // Works for axial (split along axis), diametric (transverse split), and each
+      // radial-multipole sector (solid alternating). Returns a non-indexed geometry.
+      const g = geom.index ? geom.toNonIndexed() : geom;
+      const pos = g.attributes.position;
       const d = new THREE.Vector3(dir.x, dir.y, dir.z);
       if (d.lengthSq() < 1e-9) d.set(0, 0, 1); else d.normalize();
 
-      const proj = new Float64Array(pos.count);
-      let maxAbs = 1e-6;
-      for (let i = 0; i < pos.count; i++) {
-        const p = pos.getX(i) * d.x + pos.getY(i) * d.y + pos.getZ(i) * d.z;
-        proj[i] = p;
-        if (Math.abs(p) > maxAbs) maxAbs = Math.abs(p);
-      }
-
       const colors = new Float32Array(pos.count * 3);
-      const c = new THREE.Color();
-      for (let i = 0; i < pos.count; i++) {
-        const u = (Math.tanh(4 * proj[i] / maxAbs) + 1) / 2;  // 0 = south, 1 = north
-        c.copy(POLE_SOUTH).lerp(POLE_NORTH, u);
-        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      for (let t = 0; t < pos.count; t += 3) {
+        let cx = 0, cy = 0, cz = 0;
+        for (let k = 0; k < 3; k++) { cx += pos.getX(t + k); cy += pos.getY(t + k); cz += pos.getZ(t + k); }
+        const proj = (cx * d.x + cy * d.y + cz * d.z) / 3;
+        const col = proj >= 0 ? POLE_NORTH : POLE_SOUTH;
+        for (let k = 0; k < 3; k++) {
+          colors[(t + k) * 3] = col.r; colors[(t + k) * 3 + 1] = col.g; colors[(t + k) * 3 + 2] = col.b;
+        }
       }
-      geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      return geom;
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return g;
     }
 
     function ringSectorGeom(ri, ro, h, a0, a1) {
@@ -1134,13 +1132,15 @@
           const hole = new THREE.Path();
           hole.absarc(0, 0, ri, 0, Math.PI * 2, true);
           sh.holes.push(hole);
-          geom = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
+          // steps:2 adds a vertex layer at z=0 so an axial split has a sharp equator.
+          geom = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 64, steps: 2 });
           geom.translate(0, 0, -h / 2);
         } else if (shape === 'cuboid') {
-          geom = new THREE.BoxGeometry(m.sx, m.sy, m.sz);   // sz is the axis (local +Z)
+          geom = new THREE.BoxGeometry(m.sx, m.sy, m.sz, 2, 2, 2);   // sz is the axis (local +Z)
         } else { // cylinder
           const r = m.diameter / 2;
-          geom = new THREE.CylinderGeometry(r, r, m.height, 32);
+          // radial 48 → crisp diametric split; heightSegments 2 → sharp axial equator.
+          geom = new THREE.CylinderGeometry(r, r, m.height, 48, 2);
           geom.rotateX(Math.PI / 2);                        // cylinder axis +Y -> +Z
         }
         // Local magnetization direction: axial = +Z, diametric = transverse at polAngle.
