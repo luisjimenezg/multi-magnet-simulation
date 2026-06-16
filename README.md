@@ -6,21 +6,26 @@ A single-file browser app for simulating the magnetic field produced by an array
 
 ## Quick start
 
-### Option A — open directly in a browser
+Magnetic-field computation runs on a small Python backend (`server.py`) that uses
+[Magpylib](https://magpylib.readthedocs.io) for analytic fields and supports cylinder, rectangular
+(cuboid), and ring magnets with axial, diametric, and radial-multipole polarization. The browser
+handles the UI, the 3D viewport, and pose interpolation, and calls the backend for field values.
 
-Double-click `index.html` or drag it into a browser tab. This works for all interactive features. The only limitation is that **URL parameter automation with `?config=`** (see below) requires an HTTP server on Chrome; Firefox works without one.
-
-### Option B — HTTP server (recommended for automation)
+### Run the backend (required for field computation)
 
 ```bash
-# Python 3
-python -m http.server
-
-# Then open:
-# http://localhost:8000/index.html
+pip install -r requirements.txt
+python server.py
+# then open http://localhost:8000/index.html
 ```
 
-Any static file server works. The HTTP server is required if you want to pass a config file via URL parameter on Chrome.
+`server.py` serves the app **and** exposes `POST /api/field`. The 3D viewport, config editing, and
+loading/storing configs work without the backend, but **running a sweep (Simulate A/B) requires the
+server** — otherwise the plot area shows *"Field computation requires the backend — run `python
+server.py`."*
+
+> Opening `index.html` directly via `file://` gives you the geometry/viewport only; sweeps and
+> `?config=` automation need the server (same-origin `http://localhost:8000`).
 
 ---
 
@@ -61,17 +66,33 @@ The fixture moves with the DOFs during simulation. Think of it as the moving par
 
 ## Magnets
 
-Each magnet is a cylinder defined in the **fixture frame** (i.e., relative to the fixture, not the world). When the fixture moves, all magnets move with it.
+Each magnet is defined in the **fixture frame** (i.e., relative to the fixture, not the world). When the fixture moves, all magnets move with it. Magnets can be cylinders, rectangular blocks (cuboids), or rings.
 
-| Field                 | Description                                                           |
-| --------------------- | --------------------------------------------------------------------- |
-| `Br`                  | Remanence in **mT** (e.g. 1000 mT for a typical N35 neodymium magnet) |
-| `diameter`            | Cylinder diameter in **mm**                                           |
-| `height`              | Cylinder height in **mm**                                             |
-| `position` (x, y, z)  | Center of the magnet in the **fixture frame** (mm)                    |
-| `northPole` (x, y, z) | Unit vector pointing from south to north in the **fixture frame**     |
+| Field                 | Description                                                                       |
+| --------------------- | --------------------------------------------------------------------------------- |
+| `Br`                  | Remanence in **mT** (e.g. 1000 mT for a typical N35 neodymium magnet)             |
+| `shape`               | `cylinder`, `cuboid`, or `ring`                                                   |
+| `polarization`        | `axial`, `diametric` (cylinder/cuboid), or `radial` (ring)                        |
+| `polAngle`            | Transverse polarization azimuth in **degrees** (diametric/radial only)            |
+| `polePairs`           | Ring radial multipole: number of pole pairs → `2·polePairs` alternating sectors   |
+| `position` (x, y, z)  | Center of the magnet in the **fixture frame** (mm)                                |
+| `northPole` (x, y, z) | Unit vector defining the magnet **axis** (local +Z) in the **fixture frame**      |
 
-The `northPole` vector defines the magnetization direction. `(0, 0, 1)` means the north pole faces +Z in fixture space. The vector is normalized automatically.
+**Shape-specific dimensions** (mm):
+
+| Shape      | Fields                                                              |
+| ---------- | ------------------------------------------------------------------ |
+| `cylinder` | `diameter`, `height`                                               |
+| `cuboid`   | `sx`, `sy`, `sz` (sides along fixture-local x, y, and the axis z)  |
+| `ring`     | `innerDiameter`, `outerDiameter`, `height`                         |
+
+**Polarization modes:**
+
+- **axial** — magnetized along the magnet axis (`northPole`). North pole faces the `northPole` direction.
+- **diametric** — uniform transverse magnetization (perpendicular to the axis), rotated by `polAngle` about the axis.
+- **radial** (ring only) — multipole: the ring is split into `2·polePairs` equal sectors, each uniformly magnetized in its local radial direction with **alternating sign**. `polePairs = 1` is equivalent to a diametric (2-pole) ring; `polePairs = 2` gives one alternating pole per quadrant; etc.
+
+The `northPole` vector sets the magnet axis (local +Z). For diametric/radial polarization the transverse pattern's reference direction is set by `polAngle`. The vector is normalized automatically.
 
 Use **+ Add Magnet** in the sidebar to add magnets, and the trash icon to remove them.
 
@@ -157,6 +178,8 @@ Click **Store** to download the current configuration as `magnet_sim_config.json
   "magnets": [
     {
       "Br": 1000,
+      "shape": "cylinder",
+      "polarization": "axial",
       "diameter": 5,
       "height": 3,
       "position": { "x": 0, "y": 0, "z": 0 },
@@ -184,7 +207,7 @@ Click **Store** to download the current configuration as `magnet_sim_config.json
 }
 ```
 
-Required top-level keys: `fixture`, `magnets`, `sensors`, `dofA`, `dofB`.
+Required top-level keys: `fixture`, `magnets`, `sensors`, `dofA`, `dofB`. Magnet entries missing `shape`/`polarization`/dimension fields are normalized on load to an axial cylinder, so older configs still work.
 
 ---
 
@@ -222,7 +245,7 @@ Run both sweeps and export both CSVs:
 http://localhost:8000/index.html?config=my_config.json&simulate=AB&export=AB
 ```
 
-> **Note:** `?config=` requires an HTTP server on Chrome (`python -m http.server`). The other parameters work without a server. A warning is printed to the browser console if `?config=` is used under `file://`.
+> **Note:** these parameters require the app to be served by the backend (`python server.py`), since simulation calls `POST /api/field`. `?config=` additionally needs a server (not `file://`) to fetch the JSON. A warning is printed to the browser console if `?config=` is used under `file://`.
 
 ---
 
@@ -233,13 +256,13 @@ http://localhost:8000/index.html?config=my_config.json&simulate=AB&export=AB
 ### Requirements
 
 ```bash
-pip install playwright
+pip install -r requirements.txt   # flask, magpylib, numpy, scipy, playwright
 playwright install chromium
 ```
 
 ### How it works
 
-1. Starts `python -m http.server 8000` in the project directory.
+1. Starts the field backend (`python server.py`) on port 8000 — serves the app and computes fields.
 2. Opens a headless Chromium browser via Playwright.
 3. For each combination of config file × sweep type × fixed step, navigates to the appropriate URL, waits for the CSV download, and saves it to `exports/` with a descriptive filename.
 4. Shuts down the server when done.
@@ -314,5 +337,12 @@ python compare_magpylib.py
 
 It prints a per-point comparison table (B_tool vs B_magpylib, absolute and relative error) and a
 PASS/FAIL verdict against a 1.5% tolerance. In practice the agreement is ~0.000% (sub-0.001 mT
-difference). It also previews Magpylib `Cuboid` (rectangular) and `CylinderSegment` (ring) fields —
-shapes targeted for future support but not yet modeled by the tool.
+difference). It also previews Magpylib `Cuboid` (rectangular) and `CylinderSegment` (ring) fields.
+
+`test_backend.py` is the migration regression guard: it runs the backend's actual source-construction
+path (`server.build_sources`) for the reference cylinder and asserts it matches `bCylinder` within the
+same tolerance — proving the move to the Magpylib backend did not change the original field values.
+
+```bash
+python test_backend.py
+```

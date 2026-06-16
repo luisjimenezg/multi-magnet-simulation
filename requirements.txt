@@ -1,0 +1,8 @@
+# Backend field-computation server
+flask
+magpylib
+numpy
+scipy
+
+# Only needed for batch CSV automation (automate_export.py)
+playwright

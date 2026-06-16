@@ -106,13 +106,15 @@ async def run_jobs(jobs):
 
 def main():
     jobs = build_jobs()
-    print(f"Starting HTTP server on port {PORT} ...")
+    print(f"Starting field backend (server.py) on port {PORT} ...")
+    # server.py serves the static app AND computes fields via Magpylib (POST /api/field),
+    # which the browser calls during each sweep. Requires: pip install -r requirements.txt
     server = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(PORT)],
+        [sys.executable, "server.py"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    time.sleep(1.5)  # give server time to bind
+    time.sleep(2.5)  # give Flask + Magpylib import time to start and bind
 
     try:
         asyncio.run(run_jobs(jobs))

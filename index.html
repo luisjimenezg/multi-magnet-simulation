@@ -424,9 +424,20 @@
     // ================================================================
 
     function defaultMagnet() {
-      return { Br: 1000, diameter: 5, height: 3,
+      return { Br: 1000,
+               shape: 'cylinder',            // 'cylinder' | 'cuboid' | 'ring'
+               polarization: 'axial',        // 'axial' | 'diametric' (cyl/cuboid) | 'radial' (ring)
+               polAngle: 0,                  // transverse polarization azimuth (deg)
+               polePairs: 1,                 // ring radial multipole: 2*polePairs sectors
+               diameter: 5, height: 3,       // cylinder dims
+               sx: 5, sy: 5, sz: 3,          // cuboid dims (sz = axis)
+               innerDiameter: 3, outerDiameter: 6, // ring dims (+ height)
                position: { x: 0, y: 0, z: 0 },
                northPole: { x: 0, y: 0, z: 1 } };
+    }
+    function normalizeMagnet(m) {
+      // Fill any fields missing from an older config so it still loads (defaults => axial cylinder).
+      return Object.assign(defaultMagnet(), m);
     }
     function defaultSensor() {
       return { position: { x: 0, y: 0, z: 10 }, axis: { x: 0, y: 0, z: 1 } };
@@ -452,7 +463,12 @@
 
 
     // ================================================================
-    // SECTION: Magnetic field math
+    // SECTION: Magnetic field math — REFERENCE / VALIDATION ONLY
+    //   Runtime field computation now happens on the Python backend
+    //   (server.py, via POST /api/field using Magpylib). These functions
+    //   are retained as the original cylinder reference implementation and
+    //   are the oracle extracted by compare_magpylib.py. They are NOT called
+    //   at runtime.
     //   - Biot-Savart numerical integration over cylinder surface
     //   - Field at a world-frame point from one magnet (local → world)
     //   - Superposition over all magnets projected onto sensor axis
@@ -524,13 +540,6 @@
       });
     }
 
-    function debugFieldStep0() {
-      if (!state.magnets.length || !state.sensors.length) return;
-      const res = computeSensors(fixtureWorldMatrix(0, 0));
-      console.log('[Field @ step 0]', res.map((v, i) => `Sensor ${i}: ${v.toFixed(3)} mT`).join(' | '));
-    }
-
-
     // ================================================================
     // SECTION: Quaternion / rotation math
     //   - Axis-angle <-> quaternion conversion
@@ -544,20 +553,60 @@
     // SECTION: Simulation engine
     // ================================================================
 
-    function sweepDOF(which, fixedStep) {
+    function magnetDims(m) {
+      // Shape-specific dimensions for the backend payload (mm).
+      if (m.shape === 'cuboid') return { sx: m.sx, sy: m.sy, sz: m.sz };
+      if (m.shape === 'ring')   return { innerDiameter: m.innerDiameter, outerDiameter: m.outerDiameter, height: m.height };
+      return { diameter: m.diameter, height: m.height };
+    }
+
+    const _poseP = new THREE.Vector3(), _poseQ = new THREE.Quaternion(), _poseS = new THREE.Vector3();
+    function magnetWorldPose(m, stepA, stepB) {
+      // World position + orientation (quaternion) of one magnet at a given pose.
+      // l2w = fixtureWorldMatrix · magnetLocalToFixture  (both reused from the field/pose sections).
+      const l2w = new THREE.Matrix4().multiplyMatrices(fixtureWorldMatrix(stepA, stepB), magnetLocalToFixture(m));
+      l2w.decompose(_poseP, _poseQ, _poseS);
+      return { position: [_poseP.x, _poseP.y, _poseP.z], quaternion: [_poseQ.x, _poseQ.y, _poseQ.z, _poseQ.w] };
+    }
+
+    async function sweepDOF(which, fixedStep) {
       // Sweeps DOF A or B across steps 0..dof.steps, holding the other at fixedStep.
-      // Returns { n, xs, results } where xs = physical values, results[s] = Float64Array per sensor.
-      const dof     = which === 'A' ? state.dofA : state.dofB;
-      const n       = dof.steps + 1;
-      const xs      = new Float64Array(n);
-      const results = Array.from({ length: state.sensors.length }, () => new Float64Array(n));
+      // Builds the per-step posed-magnet payload, POSTs to the backend (Magpylib), and
+      // returns { n, xs, results } where xs = physical values, results[s] = Float64Array per sensor.
+      const dof = which === 'A' ? state.dofA : state.dofB;
+      const n   = dof.steps + 1;
+      const xs  = new Float64Array(n);
+
+      const magnets = state.magnets.map(m => ({
+        shape: m.shape, polarization: m.polarization, Br: m.Br,
+        polAngle: m.polAngle, polePairs: m.polePairs,
+        dims: magnetDims(m), position: [], orientation: []
+      }));
+
       for (let i = 0; i < n; i++) {
         xs[i] = dof.from + (i / Math.max(dof.steps, 1)) * (dof.to - dof.from);
         const stepA = which === 'A' ? i : fixedStep;
         const stepB = which === 'B' ? i : fixedStep;
-        const vals  = computeSensors(fixtureWorldMatrix(stepA, stepB));
-        for (let s = 0; s < results.length; s++) results[s][i] = vals[s];
+        state.magnets.forEach((m, mi) => {
+          const pose = magnetWorldPose(m, stepA, stepB);
+          magnets[mi].position.push(pose.position);
+          magnets[mi].orientation.push(pose.quaternion);
+        });
       }
+
+      const sensors = state.sensors.map(s => ({
+        position: [s.position.x, s.position.y, s.position.z],
+        axis:     [s.axis.x, s.axis.y, s.axis.z]
+      }));
+
+      const resp = await fetch('/api/field', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nSteps: n, magnets, sensors })
+      });
+      if (!resp.ok) throw new Error(`/api/field returned ${resp.status}`);
+      const data = await resp.json();
+      const results = data.results.map(arr => Float64Array.from(arr));
       return { n, xs, results };
     }
 
@@ -579,6 +628,7 @@
     function applyConfig(loaded) {
       if (loaded.magnets && loaded.sensors && loaded.fixture && loaded.dofA && loaded.dofB) {
         state = loaded;
+        state.magnets = state.magnets.map(normalizeMagnet);
         renderSidebar();
         notifyConfigChange();
         return true;
@@ -652,18 +702,66 @@
       </details>`;
     }
 
+    function shapeDimRows(m, i) {
+      if (m.shape === 'cuboid') {
+        return `<div class="sub-label">Size — fixture frame (mm)</div>
+          <div class="scalar-row">
+            <label>x${numInput(`magnets.${i}.sx`, m.sx, 0.5)}</label>
+            <label>y${numInput(`magnets.${i}.sy`, m.sy, 0.5)}</label>
+            <label>z (axis)${numInput(`magnets.${i}.sz`, m.sz, 0.5)}</label>
+          </div>`;
+      }
+      if (m.shape === 'ring') {
+        return `<div class="sub-label">Dimensions (mm)</div>
+          <div class="scalar-row">
+            <label>⌀ in${numInput(`magnets.${i}.innerDiameter`, m.innerDiameter, 0.5)}</label>
+            <label>⌀ out${numInput(`magnets.${i}.outerDiameter`, m.outerDiameter, 0.5)}</label>
+            <label>h${numInput(`magnets.${i}.height`, m.height, 0.5)}</label>
+          </div>`;
+      }
+      return `<div class="sub-label">Dimensions (mm)</div>
+        <div class="scalar-row">
+          <label>⌀${numInput(`magnets.${i}.diameter`, m.diameter, 0.5)}</label>
+          <label>h${numInput(`magnets.${i}.height`, m.height, 0.5)}</label>
+        </div>`;
+    }
+
+    function polarizationRows(m, i) {
+      const isRing = m.shape === 'ring';
+      const opts = isRing
+        ? `<option value="axial"  ${m.polarization === 'axial'  ? 'selected' : ''}>Axial</option>
+           <option value="radial" ${m.polarization === 'radial' ? 'selected' : ''}>Radial (multipole)</option>`
+        : `<option value="axial"     ${m.polarization === 'axial'     ? 'selected' : ''}>Axial</option>
+           <option value="diametric" ${m.polarization === 'diametric' ? 'selected' : ''}>Diametric</option>`;
+      const extra = [];
+      if (m.polarization !== 'axial') {
+        extra.push(`<label>pol angle (°)${numInput(`magnets.${i}.polAngle`, m.polAngle, 1)}</label>`);
+      }
+      if (isRing && m.polarization === 'radial') {
+        extra.push(`<label>pole pairs${numInput(`magnets.${i}.polePairs`, m.polePairs, 1, 1)}</label>`);
+      }
+      return `<div class="sub-label">Polarization</div>
+        <select data-magnet-select="magnets.${i}.polarization">${opts}</select>
+        ${extra.length ? `<div class="scalar-row" style="margin-top:0.4rem;">${extra.join('')}</div>` : ''}`;
+    }
+
     function buildMagnetItem(m, i) {
       return `<div class="item-card">
         <div class="item-header">
           <span class="item-label">Magnet ${i}</span>
           <button type="button" class="btn-remove outline" data-remove-magnet="${i}">✕</button>
         </div>
-        <div class="sub-label">Properties</div>
-        <div class="scalar-row">
+        <div class="sub-label">Shape</div>
+        <select data-magnet-select="magnets.${i}.shape">
+          <option value="cylinder" ${m.shape === 'cylinder' ? 'selected' : ''}>Cylinder</option>
+          <option value="cuboid"   ${m.shape === 'cuboid'   ? 'selected' : ''}>Rectangular</option>
+          <option value="ring"     ${m.shape === 'ring'     ? 'selected' : ''}>Ring</option>
+        </select>
+        <div class="scalar-row" style="margin-top:0.4rem;">
           <label>Br (mT)${numInput(`magnets.${i}.Br`, m.Br, 10)}</label>
-          <label>⌀ (mm)${numInput(`magnets.${i}.diameter`, m.diameter, 0.5)}</label>
-          <label>h (mm)${numInput(`magnets.${i}.height`, m.height, 0.5)}</label>
         </div>
+        ${shapeDimRows(m, i)}
+        ${polarizationRows(m, i)}
         <div class="sub-label">Position — fixture frame (mm)</div>
         ${xyzRow(`magnets.${i}.position`, m.position)}
         <div class="sub-label">North pole dir — fixture frame</div>
@@ -824,6 +922,21 @@
           notifyConfigChange();
         });
       });
+
+      sidebar.querySelectorAll('[data-magnet-select]').forEach(sel => {
+        sel.addEventListener('change', () => {
+          const path = sel.dataset.magnetSelect;
+          setAtPath(state, path, sel.value);
+          if (path.endsWith('.shape')) {
+            // Coerce polarization to a value valid for the new shape.
+            const mm = state.magnets[+path.split('.')[1]];
+            if (mm.shape === 'ring'  && mm.polarization === 'diametric') mm.polarization = 'axial';
+            if (mm.shape !== 'ring'  && mm.polarization === 'radial')    mm.polarization = 'axial';
+          }
+          renderSidebar();
+          notifyConfigChange();
+        });
+      });
     }
 
 
@@ -867,9 +980,10 @@
     let renderer, camera, controls, scene, fixtureGroup, sensorGroup, axesScene, axesCamera;
 
     // Shared materials — created once after THREE is available
-    const matNorth  = new THREE.MeshLambertMaterial({ color: 0xdd2222 });
-    const matSouth  = new THREE.MeshLambertMaterial({ color: 0x2244cc });
-    const matSensor = new THREE.MeshBasicMaterial({ color: 0x00ffaa, side: THREE.DoubleSide });
+    const matNorth   = new THREE.MeshLambertMaterial({ color: 0xdd2222 });
+    const matSouth   = new THREE.MeshLambertMaterial({ color: 0x2244cc });
+    const matNeutral = new THREE.MeshLambertMaterial({ color: 0x8890a0 });
+    const matSensor  = new THREE.MeshBasicMaterial({ color: 0x00ffaa, side: THREE.DoubleSide });
 
     function makeAxisLabel(text, color) {
       const canvas = document.createElement('canvas');
@@ -950,19 +1064,46 @@
     }
 
     function makeMagnetMesh(m) {
-      const r     = m.diameter / 2;
-      const halfH = m.height / 2;
-      const geom  = new THREE.CylinderGeometry(r, r, halfH, 24);
-
-      const northMesh = new THREE.Mesh(geom, matNorth);
-      northMesh.position.y = halfH / 2;
-      const southMesh = new THREE.Mesh(geom, matSouth);
-      southMesh.position.y = -halfH / 2;
-
+      // Mesh axis is +Y (Three.js cylinder convention); the group then rotates +Y onto northPole.
+      const shape = m.shape || 'cylinder';
+      const axial = (m.polarization || 'axial') === 'axial';
       const group = new THREE.Group();
-      group.add(northMesh, southMesh);
 
-      // Align cylinder Y-axis with north-pole direction
+      if (shape === 'ring') {
+        const ri = m.innerDiameter / 2, ro = m.outerDiameter / 2, h = m.height;
+        const sh = new THREE.Shape();
+        sh.absarc(0, 0, ro, 0, Math.PI * 2, false);
+        const hole = new THREE.Path();
+        hole.absarc(0, 0, Math.max(ri, 0.01), 0, Math.PI * 2, true);
+        sh.holes.push(hole);
+        const geom = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
+        geom.translate(0, 0, -h / 2);
+        geom.rotateX(-Math.PI / 2);           // extrusion axis +Z -> +Y
+        group.add(new THREE.Mesh(geom, axial ? matNorth : matNeutral));
+      } else if (shape === 'cuboid') {
+        if (axial) {
+          const half = m.sz / 2;
+          const g = new THREE.BoxGeometry(m.sx, half, m.sy);
+          const n = new THREE.Mesh(g, matNorth); n.position.y =  half / 2;
+          const s = new THREE.Mesh(g, matSouth); s.position.y = -half / 2;
+          group.add(n, s);
+        } else {
+          group.add(new THREE.Mesh(new THREE.BoxGeometry(m.sx, m.sz, m.sy), matNeutral));
+        }
+      } else { // cylinder
+        const r = m.diameter / 2;
+        if (axial) {
+          const half = m.height / 2;
+          const g = new THREE.CylinderGeometry(r, r, half, 24);
+          const n = new THREE.Mesh(g, matNorth); n.position.y =  half / 2;
+          const s = new THREE.Mesh(g, matSouth); s.position.y = -half / 2;
+          group.add(n, s);
+        } else {
+          group.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, m.height, 24), matNeutral));
+        }
+      }
+
+      // Align mesh Y-axis with north-pole direction
       const npDir = new THREE.Vector3(m.northPole.x, m.northPole.y, m.northPole.z);
       if (npDir.lengthSq() > 1e-10) {
         group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), npDir.normalize());
@@ -1153,12 +1294,11 @@
     initThreeScene();
     syncSliders();
     rebuildScene();
-    debugFieldStep0();
 
     let lastSweepA = null, lastSweepB = null;
 
-    function executeSweep(which, fixedStep) {
-      const sweep = sweepDOF(which, fixedStep);
+    async function executeSweep(which, fixedStep) {
+      const sweep = await sweepDOF(which, fixedStep);
       sweep.fixedStep = fixedStep;
       if (which === 'A') lastSweepA = sweep; else lastSweepB = sweep;
       drawPlot(`plot-${which.toLowerCase()}`, which, fixedStep, sweep);
@@ -1174,11 +1314,16 @@
       const btn       = document.getElementById(`simulate-${which.toLowerCase()}`);
       btn.setAttribute('aria-busy', 'true');
       btn.disabled = true;
-      setTimeout(() => {
-        executeSweep(which, fixedStep);
-        btn.removeAttribute('aria-busy');
-        btn.disabled = false;
-      }, 10);
+      executeSweep(which, fixedStep)
+        .catch(err => {
+          console.error(err);
+          document.getElementById(`status-${which.toLowerCase()}`).textContent =
+            'Field computation requires the backend — run `python server.py`.';
+        })
+        .finally(() => {
+          btn.removeAttribute('aria-busy');
+          btn.disabled = false;
+        });
     }
 
     document.getElementById('simulate-a').addEventListener('click', () => runSweep('A'));
@@ -1219,7 +1364,6 @@
     configChangeCallback = () => {
       syncSliders();
       rebuildScene();
-      debugFieldStep0();
       clearPlots();
       lastSweepA = lastSweepB = null;
     };
@@ -1257,11 +1401,15 @@
       }
 
       const simulate = params.get('simulate') || '';
-      if (simulate.includes('A') && state.magnets.length && state.sensors.length) {
-        executeSweep('A', +document.getElementById('slider-b').value);
-      }
-      if (simulate.includes('B') && state.magnets.length && state.sensors.length) {
-        executeSweep('B', +document.getElementById('slider-a').value);
+      try {
+        if (simulate.includes('A') && state.magnets.length && state.sensors.length) {
+          await executeSweep('A', +document.getElementById('slider-b').value);
+        }
+        if (simulate.includes('B') && state.magnets.length && state.sensors.length) {
+          await executeSweep('B', +document.getElementById('slider-a').value);
+        }
+      } catch (e) {
+        console.error('[URL params] sweep failed (is the backend running?)', e);
       }
 
       const exportParam = params.get('export') || '';
