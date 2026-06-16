@@ -1,0 +1,38 @@
+{
+  "magnets": [
+    {
+      "Br": 1320,
+      "diameter": 8,
+      "height": 3,
+      "position": { "x": -6, "y": 0, "z": 0 },
+      "northPole": { "x": 0, "y": 0, "z": 1 }
+    },
+    {
+      "Br": 1320,
+      "diameter": 8,
+      "height": 3,
+      "position": { "x": 6, "y": 0, "z": 0 },
+      "northPole": { "x": 0, "y": 0, "z": -1 }
+    }
+  ],
+  "sensors": [
+    { "position": { "x": -6, "y": 0, "z": 5 }, "axis": { "x": 0, "y": 0, "z": 1 } },
+    { "position": { "x":  6, "y": 0, "z": 5 }, "axis": { "x": 0, "y": 0, "z": 1 } }
+  ],
+  "fixture": {
+    "origin": { "x": 0, "y": 0, "z": 0 },
+    "orientation": { "ax": 0, "ay": 1, "az": 0, "angle": 0 }
+  },
+  "dofA": {
+    "type": "translation",
+    "px": 0, "py": 0, "pz": 0,
+    "x": 0, "y": 0, "z": 1,
+    "from": -5, "to": 5, "steps": 20
+  },
+  "dofB": {
+    "type": "rotation",
+    "px": 0, "py": 0, "pz": 0,
+    "x": 0, "y": 1, "z": 0,
+    "from": -10, "to": 10, "steps": 20
+  }
+}

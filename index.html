@@ -1,0 +1,1284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Magnet Simulation</title>
+
+  <!-- Pico CSS — classless semantic styling for forms, buttons, fieldsets -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css" />
+
+  <!-- Three.js r170 via importmap (ES modules) -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three":          "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+      "three/addons/":  "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <!-- Plotly.js — multi-trace line charts for simulation results -->
+  <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist@2.35.2/plotly.min.js"></script>
+
+  <style>
+    /* ------------------------------------------------------------------ */
+    /* Reset / base                                                         */
+    /* ------------------------------------------------------------------ */
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      font-size: 14px;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Top-level layout — sidebar | main                                    */
+    /* ------------------------------------------------------------------ */
+    #app {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      grid-template-rows: 100vh;
+      grid-template-areas: "sidebar main";
+      height: 100vh;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Sidebar                                                              */
+    /* ------------------------------------------------------------------ */
+    #sidebar {
+      grid-area: sidebar;
+      overflow-y: auto;
+      border-right: 1px solid var(--pico-muted-border-color);
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Main column — viewport on top, plots below                          */
+    /* ------------------------------------------------------------------ */
+    #main {
+      grid-area: main;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* 3D Viewport                                                          */
+    /* ------------------------------------------------------------------ */
+    #viewport {
+      flex: 1;
+      min-height: 100px;
+      position: relative;
+      overflow: hidden;
+      background: #0a0a12;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Drag handle between viewport and plots                              */
+    /* ------------------------------------------------------------------ */
+    #resize-handle {
+      height: 6px;
+      flex-shrink: 0;
+      background: var(--pico-muted-border-color);
+      cursor: row-resize;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s;
+    }
+    #resize-handle::after {
+      content: '';
+      width: 36px;
+      height: 2px;
+      border-radius: 1px;
+      background: #445;
+    }
+    #resize-handle:hover,
+    #resize-handle.dragging { background: #223366; }
+    #resize-handle:hover::after,
+    #resize-handle.dragging::after { background: #5588ff; }
+
+    #viewport canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Plot strip — two plot areas side by side                            */
+    /* ------------------------------------------------------------------ */
+    #plots {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      height: 320px;
+      flex-shrink: 0;
+    }
+
+    #panel-a {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--pico-muted-border-color);
+      overflow: hidden;
+    }
+
+    #panel-b {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    #plot-a, #plot-b {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .plot-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.2rem 0.5rem;
+      border-bottom: 1px solid var(--pico-muted-border-color);
+      flex-shrink: 0;
+    }
+    .plot-toolbar button {
+      margin: 0;
+      padding: 0.15rem 0.5rem;
+      font-size: 0.78rem;
+      height: auto;
+    }
+    .plot-status {
+      flex: 1;
+      font-size: 0.72rem;
+      color: var(--pico-muted-color);
+    }
+
+    /* ── Sidebar compactness ─────────────────────────────────────── */
+    #sidebar { gap: 0.4rem; }
+
+    .sidebar-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 0.6rem;
+      border-bottom: 1px solid var(--pico-muted-border-color);
+      flex-shrink: 0;
+    }
+    .sidebar-toolbar strong { font-size: 0.9rem; }
+    .sidebar-toolbar button { margin: 0; }
+
+    #sidebar details {
+      border: 1px solid var(--pico-muted-border-color);
+      border-radius: var(--pico-border-radius, 4px);
+      padding: 0.4rem 0.5rem;
+    }
+    #sidebar details > summary {
+      cursor: pointer;
+      font-weight: 600;
+      padding: 0;
+      user-select: none;
+    }
+    #sidebar details[open] > summary { margin-bottom: 0.5rem; }
+
+    .item-card {
+      border: 1px solid var(--pico-muted-border-color);
+      border-radius: var(--pico-border-radius, 4px);
+      padding: 0.45rem 0.5rem;
+      margin-bottom: 0.4rem;
+    }
+    .item-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.3rem;
+    }
+    .item-label { font-weight: 600; font-size: 0.82rem; }
+
+    .sub-label {
+      font-size: 0.67rem;
+      color: var(--pico-muted-color);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin: 0.28rem 0 0.1rem;
+    }
+    .empty-msg {
+      color: var(--pico-muted-color);
+      font-style: italic;
+      font-size: 0.82rem;
+      margin: 0.3rem 0;
+    }
+
+    .xyz-row, .axis-row, .scalar-row {
+      display: grid;
+      gap: 4px;
+      margin-bottom: 0.2rem;
+    }
+    .xyz-row    { grid-template-columns: repeat(3, 1fr); }
+    .axis-row   { grid-template-columns: repeat(4, 1fr); }
+    .scalar-row { grid-template-columns: repeat(3, 1fr); }
+
+    .xyz-row > label,
+    .axis-row > label,
+    .scalar-row > label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.72rem;
+      margin: 0;
+    }
+    .xyz-row > label > input,
+    .axis-row > label > input,
+    .scalar-row > label > input {
+      min-width: 0;
+      width: 100%;
+      margin: 0;
+      padding: 0.18rem 0.3rem;
+      font-size: 0.75rem;
+      height: auto;
+    }
+
+    #sidebar fieldset {
+      border: 1px solid var(--pico-muted-border-color);
+      border-radius: var(--pico-border-radius, 4px);
+      padding: 0.4rem 0.5rem;
+      margin-bottom: 0.4rem;
+    }
+    #sidebar fieldset legend {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0 0.2rem;
+    }
+
+    .steps-label {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.82rem;
+      margin: 0.2rem 0 0;
+    }
+    .steps-label input {
+      width: 72px;
+      flex: 0 0 72px;
+      margin: 0;
+      padding: 0.18rem 0.3rem;
+      font-size: 0.82rem;
+      height: auto;
+    }
+
+    .btn-remove {
+      padding: 0.05rem 0.45rem !important;
+      font-size: 0.72rem !important;
+      margin: 0 !important;
+      min-width: 0 !important;
+      line-height: 1.5 !important;
+    }
+    .btn-add {
+      width: 100%;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.78rem;
+      margin-top: 0.35rem;
+    }
+
+    .from-to-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      margin-bottom: 0.2rem;
+    }
+    .from-to-row > label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.72rem;
+      margin: 0;
+    }
+    .from-to-row > label > input {
+      min-width: 0;
+      width: 100%;
+      margin: 0;
+      padding: 0.18rem 0.3rem;
+      font-size: 0.75rem;
+      height: auto;
+    }
+
+    #sidebar select {
+      width: 100%;
+      padding: 0.2rem 0.4rem;
+      font-size: 0.8rem;
+      height: auto;
+      margin-bottom: 0.3rem;
+    }
+
+    /* ── DOF sliders overlay ─────────────────────────────────── */
+    #dof-sliders {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(5, 5, 20, 0.72);
+      padding: 0.35rem 1rem 0.45rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+      pointer-events: none;
+    }
+    #dof-sliders * { pointer-events: auto; }
+
+    .dof-slider-row {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      color: #ccc;
+      font-size: 0.78rem;
+    }
+    .dof-slider-row > span:first-child {
+      width: 46px;
+      font-weight: 600;
+      color: #eee;
+      flex-shrink: 0;
+    }
+    .dof-slider-row input[type="range"] {
+      flex: 1;
+      margin: 0;
+      accent-color: #5588ff;
+    }
+    .dof-slider-row > span:last-child {
+      width: 28px;
+      text-align: right;
+      color: #aaa;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="app">
+
+    <!-- ============================================================ -->
+    <!-- SIDEBAR                                                        -->
+    <!-- ============================================================ -->
+    <aside id="sidebar">
+      <!-- Configuration sections will be injected here -->
+    </aside>
+
+    <!-- ============================================================ -->
+    <!-- MAIN                                                           -->
+    <!-- ============================================================ -->
+    <div id="main">
+
+      <!-- 3D Viewport -->
+      <div id="viewport">
+        <!-- Three.js canvas rendered here -->
+        <div id="dof-sliders">
+          <div class="dof-slider-row">
+            <span>DOF A</span>
+            <input type="range" id="slider-a" min="0" max="20" value="0" step="1">
+            <span id="slider-a-val">0</span>
+          </div>
+          <div class="dof-slider-row">
+            <span>DOF B</span>
+            <input type="range" id="slider-b" min="0" max="20" value="0" step="1">
+            <span id="slider-b-val">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Drag handle -->
+      <div id="resize-handle"></div>
+
+      <!-- Plot strip -->
+      <div id="plots">
+        <div id="panel-a">
+          <div class="plot-toolbar">
+            <button id="simulate-a" type="button">Simulate A</button>
+            <span id="status-a" class="plot-status"></span>
+            <button id="export-a" type="button" class="outline" disabled>Export CSV</button>
+          </div>
+          <div id="plot-a"></div>
+        </div>
+        <div id="panel-b">
+          <div class="plot-toolbar">
+            <button id="simulate-b" type="button">Simulate B</button>
+            <span id="status-b" class="plot-status"></span>
+            <button id="export-b" type="button" class="outline" disabled>Export CSV</button>
+          </div>
+          <div id="plot-b"></div>
+        </div>
+      </div>
+
+    </div><!-- /#main -->
+
+  </div><!-- /#app -->
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ================================================================
+    // SECTION: Configuration state
+    // ================================================================
+
+    function defaultMagnet() {
+      return { Br: 1000, diameter: 5, height: 3,
+               position: { x: 0, y: 0, z: 0 },
+               northPole: { x: 0, y: 0, z: 1 } };
+    }
+    function defaultSensor() {
+      return { position: { x: 0, y: 0, z: 10 }, axis: { x: 0, y: 0, z: 1 } };
+    }
+    function defaultDOF() {
+      return { type: 'translation', px: 0, py: 0, pz: 0, x: 0, y: 0, z: 1, from: 0, to: 0, steps: 20 };
+    }
+
+    let state = {
+      magnets: [],
+      sensors: [],
+      fixture: {
+        origin: { x: 0, y: 0, z: 0 },
+        orientation: { ax: 0, ay: 1, az: 0, angle: 0 }
+      },
+      dofA: defaultDOF(),
+      dofB: defaultDOF()
+    };
+
+    // Replaced by later sections to react to config edits
+    let configChangeCallback = () => {};
+    function notifyConfigChange() { configChangeCallback(state); }
+
+
+    // ================================================================
+    // SECTION: Magnetic field math
+    //   - Biot-Savart numerical integration over cylinder surface
+    //   - Field at a world-frame point from one magnet (local → world)
+    //   - Superposition over all magnets projected onto sensor axis
+    // ================================================================
+
+    function bCylinder(Br, R, L, px, py, pz, nPhi = 240, nZ = 200) {
+      // All lengths in mm, Br in mT → returns [Bx, By, Bz] in mT.
+      // Magnet local frame: axis along +Z, centered at origin.
+      // Models surface solenoid current K = Br/mu0; integrates Biot-Savart.
+      // Unit analysis: Br_mT * R_mm * dz_mm * dphi / (4π * r_mm³) → mT.
+      const dz   = L / nZ;
+      const dphi = 2 * Math.PI / nPhi;
+      let Bx = 0, By = 0, Bz = 0;
+      for (let iz = 0; iz < nZ; iz++) {
+        const zp = -L / 2 + (iz + 0.5) * dz;
+        for (let ip = 0; ip < nPhi; ip++) {
+          const phi = ip * dphi;
+          const cp  = Math.cos(phi);
+          const sp  = Math.sin(phi);
+          const dx  = px - R * cp;
+          const dy  = py - R * sp;
+          const dz_ = pz - zp;
+          const r2  = dx*dx + dy*dy + dz_*dz_;
+          if (r2 < 1e-20) continue;
+          const c = Br * R * dz * dphi / (4 * Math.PI * r2 * Math.sqrt(r2));
+          Bx +=  c * cp * dz_;
+          By +=  c * sp * dz_;
+          Bz +=  c * (-sp * dy - cp * dx);
+        }
+      }
+      return [Bx, By, Bz];
+    }
+
+    function magnetLocalToFixture(m) {
+      // Matrix4 that maps magnet local frame (+Z = north pole) into fixture frame.
+      const np = new THREE.Vector3(m.northPole.x, m.northPole.y, m.northPole.z);
+      if (np.lengthSq() < 1e-10) np.set(0, 0, 1); else np.normalize();
+      const q  = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), np);
+      const m4 = new THREE.Matrix4().makeRotationFromQuaternion(q);
+      m4.setPosition(m.position.x, m.position.y, m.position.z);
+      return m4;
+    }
+
+    function fieldAtPoint(wx, wy, wz, fixtureMatrix) {
+      // Returns [Bx, By, Bz] in mT (world frame), superposition over all magnets.
+      let Bx = 0, By = 0, Bz = 0;
+      const wPt = new THREE.Vector3(wx, wy, wz);
+      const rot = new THREE.Matrix3();
+      const bv  = new THREE.Vector3();
+      for (const m of state.magnets) {
+        const l2w = new THREE.Matrix4().multiplyMatrices(fixtureMatrix, magnetLocalToFixture(m));
+        const p   = wPt.clone().applyMatrix4(l2w.clone().invert());
+        const [bx, by, bz] = bCylinder(m.Br, m.diameter / 2, m.height, p.x, p.y, p.z);
+        rot.setFromMatrix4(l2w);
+        bv.set(bx, by, bz).applyMatrix3(rot);
+        Bx += bv.x;  By += bv.y;  Bz += bv.z;
+      }
+      return [Bx, By, Bz];
+    }
+
+    function computeSensors(fixtureMatrix) {
+      // Returns one projected B value (mT) per sensor.
+      return state.sensors.map(s => {
+        const [bx, by, bz] = fieldAtPoint(s.position.x, s.position.y, s.position.z, fixtureMatrix);
+        const ax = new THREE.Vector3(s.axis.x, s.axis.y, s.axis.z);
+        if (ax.lengthSq() < 1e-10) return 0;
+        ax.normalize();
+        return bx * ax.x + by * ax.y + bz * ax.z;
+      });
+    }
+
+    function debugFieldStep0() {
+      if (!state.magnets.length || !state.sensors.length) return;
+      const res = computeSensors(fixtureWorldMatrix(0, 0));
+      console.log('[Field @ step 0]', res.map((v, i) => `Sensor ${i}: ${v.toFixed(3)} mT`).join(' | '));
+    }
+
+
+    // ================================================================
+    // SECTION: Quaternion / rotation math
+    //   - Axis-angle <-> quaternion conversion
+    //   - Quaternion slerp
+    //   - Rotation matrix from quaternion
+    //   - Compose two DOF poses (lerp translation, slerp rotation)
+    // ================================================================
+
+
+    // ================================================================
+    // SECTION: Simulation engine
+    // ================================================================
+
+    function sweepDOF(which, fixedStep) {
+      // Sweeps DOF A or B across steps 0..dof.steps, holding the other at fixedStep.
+      // Returns { n, xs, results } where xs = physical values, results[s] = Float64Array per sensor.
+      const dof     = which === 'A' ? state.dofA : state.dofB;
+      const n       = dof.steps + 1;
+      const xs      = new Float64Array(n);
+      const results = Array.from({ length: state.sensors.length }, () => new Float64Array(n));
+      for (let i = 0; i < n; i++) {
+        xs[i] = dof.from + (i / Math.max(dof.steps, 1)) * (dof.to - dof.from);
+        const stepA = which === 'A' ? i : fixedStep;
+        const stepB = which === 'B' ? i : fixedStep;
+        const vals  = computeSensors(fixtureWorldMatrix(stepA, stepB));
+        for (let s = 0; s < results.length; s++) results[s][i] = vals[s];
+      }
+      return { n, xs, results };
+    }
+
+
+    // ================================================================
+    // SECTION: Config file I/O
+    // ================================================================
+
+    function storeConfig() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement('a');
+      a.href     = url;
+      a.download = 'magnet_sim_config.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function applyConfig(loaded) {
+      if (loaded.magnets && loaded.sensors && loaded.fixture && loaded.dofA && loaded.dofB) {
+        state = loaded;
+        renderSidebar();
+        notifyConfigChange();
+        return true;
+      }
+      return false;
+    }
+
+    function loadConfig() {
+      const input  = document.createElement('input');
+      input.type   = 'file';
+      input.accept = '.json,application/json';
+      input.addEventListener('change', () => {
+        const file = input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = e => {
+          try {
+            const loaded = JSON.parse(e.target.result);
+            if (!applyConfig(loaded)) alert('Config file is missing required fields.');
+          } catch {
+            alert('Could not parse config file.');
+          }
+        };
+        reader.readAsText(file);
+      });
+      input.click();
+    }
+
+
+    // ================================================================
+    // SECTION: UI — sidebar form rendering
+    // ================================================================
+
+    function setAtPath(obj, path, value) {
+      const parts = path.split('.');
+      let cur = obj;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const k = parts[i];
+        cur = cur[isNaN(k) ? k : +k];
+      }
+      const last = parts[parts.length - 1];
+      cur[isNaN(last) ? last : +last] = value;
+    }
+
+    function numInput(path, value, step = 'any', min = null) {
+      const minAttr = min !== null ? ` min="${min}"` : '';
+      return `<input type="number" data-path="${path}" value="${value}" step="${step}"${minAttr} autocomplete="off">`;
+    }
+
+    function xyzRow(basePath, obj, fx = 'x', fy = 'y', fz = 'z') {
+      return `<div class="xyz-row">
+        <label>x${numInput(`${basePath}.${fx}`, obj[fx])}</label>
+        <label>y${numInput(`${basePath}.${fy}`, obj[fy])}</label>
+        <label>z${numInput(`${basePath}.${fz}`, obj[fz])}</label>
+      </div>`;
+    }
+
+    function buildFixtureSection() {
+      const f = state.fixture;
+      return `<details id="det-fixture">
+        <summary>Magnet Fixture</summary>
+        <div class="sub-label">Origin — world frame (mm)</div>
+        ${xyzRow('fixture.origin', f.origin)}
+        <div class="sub-label">Orientation — world frame (axis + deg)</div>
+        <div class="axis-row">
+          <label>ax${numInput('fixture.orientation.ax', f.orientation.ax)}</label>
+          <label>ay${numInput('fixture.orientation.ay', f.orientation.ay)}</label>
+          <label>az${numInput('fixture.orientation.az', f.orientation.az)}</label>
+          <label>θ${numInput('fixture.orientation.angle', f.orientation.angle, 1)}</label>
+        </div>
+      </details>`;
+    }
+
+    function buildMagnetItem(m, i) {
+      return `<div class="item-card">
+        <div class="item-header">
+          <span class="item-label">Magnet ${i}</span>
+          <button type="button" class="btn-remove outline" data-remove-magnet="${i}">✕</button>
+        </div>
+        <div class="sub-label">Properties</div>
+        <div class="scalar-row">
+          <label>Br (mT)${numInput(`magnets.${i}.Br`, m.Br, 10)}</label>
+          <label>⌀ (mm)${numInput(`magnets.${i}.diameter`, m.diameter, 0.5)}</label>
+          <label>h (mm)${numInput(`magnets.${i}.height`, m.height, 0.5)}</label>
+        </div>
+        <div class="sub-label">Position — fixture frame (mm)</div>
+        ${xyzRow(`magnets.${i}.position`, m.position)}
+        <div class="sub-label">North pole dir — fixture frame</div>
+        ${xyzRow(`magnets.${i}.northPole`, m.northPole)}
+      </div>`;
+    }
+
+    function buildMagnetsSection() {
+      const body = state.magnets.length
+        ? state.magnets.map(buildMagnetItem).join('')
+        : '<p class="empty-msg">No magnets added.</p>';
+      return `<details id="det-magnets">
+        <summary>Magnets (${state.magnets.length})</summary>
+        ${body}
+        <button type="button" id="add-magnet" class="btn-add outline">+ Add Magnet</button>
+      </details>`;
+    }
+
+    const DOF_TYPE_LABELS = {
+      'translation':       'Local Translation',
+      'rotation':          'Local Rotation',
+      'world-translation': 'World Translation',
+      'world-rotation':    'World Rotation'
+    };
+
+    function buildDOFSection(label, dof) {
+      const key     = `dof${label}`;
+      const isRot   = dof.type.includes('rotation');
+      const isWorld = dof.type.startsWith('world-');
+      const frame   = isWorld ? 'world frame' : 'fixture frame';
+      const axisPositionRow = isRot ? `
+        <div class="sub-label">Axis position — ${frame} (mm)</div>
+        ${xyzRow(key, dof, 'px', 'py', 'pz')}` : '';
+      return `<details id="det-dof-${label.toLowerCase()}" open>
+        <summary>DOF ${label} — ${DOF_TYPE_LABELS[dof.type] || dof.type}</summary>
+        <div class="sub-label">Type</div>
+        <select data-dof-type="${key}">
+          <option value="translation"       ${dof.type==='translation'       ?'selected':''}>Local Translation</option>
+          <option value="rotation"          ${dof.type==='rotation'          ?'selected':''}>Local Rotation</option>
+          <option value="world-translation" ${dof.type==='world-translation' ?'selected':''}>World Translation</option>
+          <option value="world-rotation"    ${dof.type==='world-rotation'    ?'selected':''}>World Rotation</option>
+        </select>
+        ${axisPositionRow}
+        <div class="sub-label">${isRot ? 'Axis direction' : 'Direction'} — ${frame}</div>
+        ${xyzRow(key, dof)}
+        <div class="sub-label">Range (${isRot ? 'deg' : 'mm'})</div>
+        <div class="from-to-row">
+          <label>from${numInput(`${key}.from`, dof.from, 1)}</label>
+          <label>to${numInput(`${key}.to`, dof.to, 1)}</label>
+        </div>
+        <label class="steps-label">Steps
+          ${numInput(`${key}.steps`, dof.steps, 1, 1)}
+        </label>
+      </details>`;
+    }
+
+    function buildSensorItem(s, i) {
+      return `<div class="item-card">
+        <div class="item-header">
+          <span class="item-label">Sensor ${i}</span>
+          <button type="button" class="btn-remove outline" data-remove-sensor="${i}">✕</button>
+        </div>
+        <div class="sub-label">Position — world frame (mm)</div>
+        ${xyzRow(`sensors.${i}.position`, s.position)}
+        <div class="sub-label">Sensitive axis — world frame</div>
+        ${xyzRow(`sensors.${i}.axis`, s.axis)}
+      </div>`;
+    }
+
+    function buildSensorsSection() {
+      const body = state.sensors.length
+        ? state.sensors.map(buildSensorItem).join('')
+        : '<p class="empty-msg">No sensors added.</p>';
+      return `<details id="det-sensors">
+        <summary>Sensors (${state.sensors.length})</summary>
+        ${body}
+        <button type="button" id="add-sensor" class="btn-add outline">+ Add Sensor</button>
+      </details>`;
+    }
+
+    function renderSidebar() {
+      // Preserve <details> open states across re-renders
+      const openMap = {};
+      document.querySelectorAll('#sidebar details[id]').forEach(d => { openMap[d.id] = d.open; });
+
+      document.getElementById('sidebar').innerHTML = `
+        <div class="sidebar-toolbar">
+          <strong>Magnet Sim</strong>
+          <div style="display:flex;gap:0.3rem;">
+            <button type="button" id="load-config" class="outline contrast">Load</button>
+            <button type="button" id="store-config" class="outline">Store</button>
+          </div>
+        </div>
+        ${buildFixtureSection()}
+        ${buildMagnetsSection()}
+        ${buildDOFSection('A', state.dofA)}
+        ${buildDOFSection('B', state.dofB)}
+        ${buildSensorsSection()}
+      `;
+
+      // Restore open states (undefined key → HTML attribute default)
+      document.querySelectorAll('#sidebar details[id]').forEach(d => {
+        if (d.id in openMap) d.open = openMap[d.id];
+      });
+
+      attachSidebarListeners();
+    }
+
+    function attachSidebarListeners() {
+      const sidebar = document.getElementById('sidebar');
+
+      sidebar.addEventListener('input', e => {
+        const path = e.target.dataset.path;
+        if (!path) return;
+        const raw = e.target.value;
+        if (raw === '' || raw === '-') return;
+        const value = path.endsWith('.steps') ? parseInt(raw, 10) : parseFloat(raw);
+        if (isNaN(value)) return;
+        setAtPath(state, path, value);
+        notifyConfigChange();
+      });
+
+      document.getElementById('load-config').addEventListener('click', loadConfig);
+      document.getElementById('store-config').addEventListener('click', storeConfig);
+
+      document.getElementById('add-magnet').addEventListener('click', () => {
+        state.magnets.push(defaultMagnet());
+        renderSidebar();
+        notifyConfigChange();
+      });
+
+      document.getElementById('add-sensor').addEventListener('click', () => {
+        state.sensors.push(defaultSensor());
+        renderSidebar();
+        notifyConfigChange();
+      });
+
+      sidebar.querySelectorAll('[data-remove-magnet]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.magnets.splice(+btn.dataset.removeMagnet, 1);
+          renderSidebar();
+          notifyConfigChange();
+        });
+      });
+
+      sidebar.querySelectorAll('[data-remove-sensor]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.sensors.splice(+btn.dataset.removeSensor, 1);
+          renderSidebar();
+          notifyConfigChange();
+        });
+      });
+
+      sidebar.querySelectorAll('[data-dof-type]').forEach(sel => {
+        sel.addEventListener('change', () => {
+          state[sel.dataset.dofType].type = sel.value;
+          renderSidebar();
+          notifyConfigChange();
+        });
+      });
+    }
+
+
+    // ================================================================
+    // SECTION: UI — DOF sliders and live pose update
+    // ================================================================
+
+    function syncSliders() {
+      const sa = document.getElementById('slider-a');
+      const sb = document.getElementById('slider-b');
+      sa.max = state.dofA.steps;
+      sb.max = state.dofB.steps;
+      if (+sa.value > state.dofA.steps) sa.value = state.dofA.steps;
+      if (+sb.value > state.dofB.steps) sb.value = state.dofB.steps;
+      document.getElementById('slider-a-val').textContent = sa.value;
+      document.getElementById('slider-b-val').textContent = sb.value;
+    }
+
+    document.getElementById('slider-a').addEventListener('input', e => {
+      document.getElementById('slider-a-val').textContent = e.target.value;
+      applyFixturePose();
+    });
+    document.getElementById('slider-b').addEventListener('input', e => {
+      document.getElementById('slider-b-val').textContent = e.target.value;
+      applyFixturePose();
+    });
+
+
+    // ================================================================
+    // SECTION: UI — simulate buttons and CSV export
+    //   - "Simulate A" button: call sweepDOF(0, …), draw plot-a, show export
+    //   - "Simulate B" button: call sweepDOF(1, …), draw plot-b, show export
+    //   - buildCSV(results) -> Blob download
+    // ================================================================
+
+
+    // ================================================================
+    // SECTION: Three.js scene
+    // ================================================================
+
+    let renderer, camera, controls, scene, fixtureGroup, sensorGroup, axesScene, axesCamera;
+
+    // Shared materials — created once after THREE is available
+    const matNorth  = new THREE.MeshLambertMaterial({ color: 0xdd2222 });
+    const matSouth  = new THREE.MeshLambertMaterial({ color: 0x2244cc });
+    const matSensor = new THREE.MeshBasicMaterial({ color: 0x00ffaa, side: THREE.DoubleSide });
+
+    function makeAxisLabel(text, color) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64; canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = color;
+      ctx.font = 'bold 44px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 32, 36);
+      const tex = new THREE.CanvasTexture(canvas);
+      const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(0.6, 0.6, 1);
+      return sprite;
+    }
+
+    function initThreeScene() {
+      const viewportEl = document.getElementById('viewport');
+
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      viewportEl.appendChild(renderer.domElement);
+
+      // Z-up camera
+      camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
+      camera.up.set(0, 0, 1);
+      camera.position.set(30, -40, 25);
+
+      controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0a0a12);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+      const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+      sun.position.set(40, 80, 40);
+      scene.add(sun);
+
+      // Grid on XY plane (Three.js GridHelper lies in XZ by default; rotate to XY for Z-up)
+      // Primary: 10 mm spacing over 100 mm (10 divisions)
+      const gridPrimary = new THREE.GridHelper(100, 10, 0x4466aa, 0x334466);
+      gridPrimary.rotation.x = Math.PI / 2;
+      scene.add(gridPrimary);
+      // Secondary: 1 mm spacing over 100 mm (100 divisions), dimmer; slight z-offset avoids Z-fighting
+      const gridSecondary = new THREE.GridHelper(100, 100, 0x1e2a3a, 0x1e2a3a);
+      gridSecondary.rotation.x = Math.PI / 2;
+      gridSecondary.position.z = -0.05;
+      scene.add(gridSecondary);
+
+      // Corner axes gizmo (separate scene rendered in a small viewport overlay)
+      axesScene = new THREE.Scene();
+      const axHelper = new THREE.AxesHelper(1.2);
+      axHelper.material.depthTest = false;
+      axesScene.add(axHelper);
+      const lx = makeAxisLabel('X', '#ff4444'); lx.position.set(1.75, 0, 0);    axesScene.add(lx);
+      const ly = makeAxisLabel('Y', '#44ff44'); ly.position.set(0,    1.75, 0); axesScene.add(ly);
+      const lz = makeAxisLabel('Z', '#4488ff'); lz.position.set(0,    0, 1.75); axesScene.add(lz);
+      axesCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 10);
+      axesCamera.up.set(0, 0, 1);
+
+      fixtureGroup = new THREE.Group();
+      sensorGroup  = new THREE.Group();
+      scene.add(fixtureGroup, sensorGroup);
+
+      new ResizeObserver(resizeRenderer).observe(viewportEl);
+      resizeRenderer();
+      animate();
+    }
+
+    function resizeRenderer() {
+      const el = document.getElementById('viewport');
+      renderer.setSize(el.clientWidth, el.clientHeight, false);
+      camera.aspect = el.clientWidth / el.clientHeight;
+      camera.updateProjectionMatrix();
+    }
+
+    function makeMagnetMesh(m) {
+      const r     = m.diameter / 2;
+      const halfH = m.height / 2;
+      const geom  = new THREE.CylinderGeometry(r, r, halfH, 24);
+
+      const northMesh = new THREE.Mesh(geom, matNorth);
+      northMesh.position.y = halfH / 2;
+      const southMesh = new THREE.Mesh(geom, matSouth);
+      southMesh.position.y = -halfH / 2;
+
+      const group = new THREE.Group();
+      group.add(northMesh, southMesh);
+
+      // Align cylinder Y-axis with north-pole direction
+      const npDir = new THREE.Vector3(m.northPole.x, m.northPole.y, m.northPole.z);
+      if (npDir.lengthSq() > 1e-10) {
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), npDir.normalize());
+      }
+      group.position.set(m.position.x, m.position.y, m.position.z);
+      return group;
+    }
+
+    function makeSensorMesh(s) {
+      const axDir = new THREE.Vector3(s.axis.x, s.axis.y, s.axis.z);
+      if (axDir.lengthSq() < 1e-10) axDir.set(0, 0, 1);
+      axDir.normalize();
+
+      const group = new THREE.Group();
+      group.add(new THREE.ArrowHelper(axDir, new THREE.Vector3(), 5, 0xffff44, 1.8, 1.0));
+
+      const torus = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.25, 8, 24), matSensor);
+      torus.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axDir);
+      group.add(torus);
+
+      group.position.set(s.position.x, s.position.y, s.position.z);
+      return group;
+    }
+
+    // --- Pose math ---
+
+    function dofOffsetMatrix(dof, step) {
+      const val = dof.from + (step / Math.max(dof.steps, 1)) * (dof.to - dof.from);
+      const m4  = new THREE.Matrix4();
+
+      if (dof.type.includes('rotation')) {
+        const axis = new THREE.Vector3(dof.x, dof.y, dof.z);
+        if (axis.lengthSq() < 1e-10) return m4;
+        axis.normalize();
+        const p   = new THREE.Vector3(dof.px ?? 0, dof.py ?? 0, dof.pz ?? 0);
+        const rad = val * (Math.PI / 180);
+        const T1  = new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z);
+        const R   = new THREE.Matrix4().makeRotationAxis(axis, rad);
+        const T2  = new THREE.Matrix4().makeTranslation(p.x, p.y, p.z);
+        m4.multiplyMatrices(T2, R).multiply(T1);
+      } else {
+        const dir = new THREE.Vector3(dof.x, dof.y, dof.z);
+        if (dir.lengthSq() < 1e-10) return m4;
+        dir.normalize();
+        m4.makeTranslation(dir.x * val, dir.y * val, dir.z * val);
+      }
+      return m4;
+    }
+
+    function fixtureWorldMatrix(stepA, stepB) {
+      const fo  = state.fixture.origin;
+      const ori = state.fixture.orientation;
+
+      // base = T(origin) * R(orientation)
+      const base = new THREE.Matrix4().makeTranslation(fo.x, fo.y, fo.z);
+      const axLen = Math.hypot(ori.ax, ori.ay, ori.az);
+      if (axLen > 1e-10 && Math.abs(ori.angle) > 1e-10) {
+        const axis = new THREE.Vector3(ori.ax / axLen, ori.ay / axLen, ori.az / axLen);
+        base.multiply(new THREE.Matrix4().makeRotationAxis(axis, ori.angle * Math.PI / 180));
+      }
+
+      const mA = dofOffsetMatrix(state.dofA, stepA);
+      const mB = dofOffsetMatrix(state.dofB, stepB);
+
+      // World DOFs pre-multiply; local DOFs post-multiply the base
+      const aIsWorld = state.dofA.type.startsWith('world-');
+      const bIsWorld = state.dofB.type.startsWith('world-');
+
+      const localChain = new THREE.Matrix4();
+      if (!aIsWorld) localChain.multiply(mA);
+      if (!bIsWorld) localChain.multiply(mB);
+
+      const result = new THREE.Matrix4().multiplyMatrices(base, localChain);
+      if (aIsWorld) result.premultiply(mA);
+      if (bIsWorld) result.premultiply(mB);
+      return result;
+    }
+
+    function rebuildScene() {
+      fixtureGroup.clear();
+      sensorGroup.clear();
+      state.magnets.forEach(m => fixtureGroup.add(makeMagnetMesh(m)));
+      state.sensors.forEach(s => sensorGroup.add(makeSensorMesh(s)));
+      applyFixturePose();
+    }
+
+    function applyFixturePose() {
+      const stepA = +document.getElementById('slider-a').value;
+      const stepB = +document.getElementById('slider-b').value;
+      fixtureWorldMatrix(stepA, stepB)
+        .decompose(fixtureGroup.position, fixtureGroup.quaternion, fixtureGroup.scale);
+    }
+
+    const _gizmoVec = new THREE.Vector3();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+
+      const el = renderer.domElement;
+
+      // Main scene
+      renderer.autoClear = true;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, el.width, el.height);
+      renderer.render(scene, camera);
+
+      // Corner gizmo — bottom-left overlay
+      const gSize = 120;
+      _gizmoVec.copy(camera.position).sub(controls.target).normalize().multiplyScalar(5);
+      axesCamera.position.copy(_gizmoVec);
+      axesCamera.lookAt(0, 0, 0);
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.setScissorTest(true);
+      renderer.setScissor(10, 10, gSize, gSize);
+      renderer.setViewport(10, 10, gSize, gSize);
+      renderer.render(axesScene, axesCamera);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, el.width, el.height);
+      renderer.autoClear = true;
+    }
+
+
+    // ================================================================
+    // SECTION: Plotly charts + CSV export
+    // ================================================================
+
+    const TRACE_COLORS = ['#5588ff','#ff5566','#44ddaa','#ffaa33','#cc77ff','#66ddff'];
+
+    function drawPlot(containerId, which, fixedStep, sweep) {
+      const dof       = which === 'A' ? state.dofA : state.dofB;
+      const otherDof  = which === 'A' ? state.dofB : state.dofA;
+      const other     = which === 'A' ? 'B' : 'A';
+      const unit      = dof.type.includes('rotation') ? '°' : 'mm';
+      const otherUnit = otherDof.type.includes('rotation') ? '°' : 'mm';
+      const fixedVal  = (otherDof.from + (fixedStep / Math.max(otherDof.steps, 1)) * (otherDof.to - otherDof.from)).toFixed(2);
+      const xs = Array.from(sweep.xs);
+
+      const traces = sweep.results.map((arr, i) => ({
+        x: xs, y: Array.from(arr),
+        mode: 'lines', name: `Sensor ${i}`,
+        line: { color: TRACE_COLORS[i % TRACE_COLORS.length], width: 1.5 }
+      }));
+
+      Plotly.react(containerId, traces, {
+        title: { text: `DOF ${which}  (DOF ${other} = ${fixedVal}${otherUnit})`, font: { size: 11, color: '#ccc' } },
+        xaxis: { title: `DOF ${which} (${unit})`, color: '#888', gridcolor: '#223', tickfont: { size: 9 } },
+        yaxis: { title: 'B (mT)',                 color: '#888', gridcolor: '#223', tickfont: { size: 9 }, hoverformat: '.4f' },
+        margin: { t: 28, l: 44, r: 8, b: 38 },
+        paper_bgcolor: '#0a0a12', plot_bgcolor: '#0d0d1c',
+        font: { color: '#aaa', size: 10 },
+        legend: { font: { size: 9 }, bgcolor: 'rgba(0,0,0,0)' },
+        hovermode: 'x unified'
+      }, { responsive: true, displayModeBar: false });
+    }
+
+    function buildCSV(which, sweep) {
+      const header = ['step_index', 'phys_value', ...sweep.results.map((_, i) => `sensor_${i}_mT`)].join(',');
+      const rows   = Array.from({ length: sweep.n }, (_, i) =>
+        [i, sweep.xs[i].toFixed(4), ...sweep.results.map(arr => arr[i].toFixed(6))].join(',')
+      );
+      return [header, ...rows].join('\n');
+    }
+
+    function downloadCSV(which, sweep) {
+      const blob = new Blob([buildCSV(which, sweep)], { type: 'text/csv' });
+      const url  = URL.createObjectURL(blob);
+      const other = which === 'A' ? 'B' : 'A';
+      const a    = Object.assign(document.createElement('a'), { href: url, download: `dof${which}_sweep_${other}step${sweep.fixedStep ?? 0}.csv` });
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function clearPlots() {
+      Plotly.purge('plot-a');
+      Plotly.purge('plot-b');
+      ['export-a','export-b'].forEach(id => { document.getElementById(id).disabled = true; });
+      ['status-a','status-b'].forEach(id => { document.getElementById(id).textContent = ''; });
+    }
+
+
+    // ================================================================
+    // SECTION: Bootstrap / init
+    // ================================================================
+
+    renderSidebar();
+    initThreeScene();
+    syncSliders();
+    rebuildScene();
+    debugFieldStep0();
+
+    let lastSweepA = null, lastSweepB = null;
+
+    function executeSweep(which, fixedStep) {
+      const sweep = sweepDOF(which, fixedStep);
+      sweep.fixedStep = fixedStep;
+      if (which === 'A') lastSweepA = sweep; else lastSweepB = sweep;
+      drawPlot(`plot-${which.toLowerCase()}`, which, fixedStep, sweep);
+      document.getElementById(`export-${which.toLowerCase()}`).disabled = false;
+      document.getElementById(`status-${which.toLowerCase()}`).textContent =
+        `${sweep.n} steps × ${state.sensors.length} sensors`;
+      return sweep;
+    }
+
+    function runSweep(which) {
+      if (!state.magnets.length || !state.sensors.length) return;
+      const fixedStep = +document.getElementById(which === 'A' ? 'slider-b' : 'slider-a').value;
+      const btn       = document.getElementById(`simulate-${which.toLowerCase()}`);
+      btn.setAttribute('aria-busy', 'true');
+      btn.disabled = true;
+      setTimeout(() => {
+        executeSweep(which, fixedStep);
+        btn.removeAttribute('aria-busy');
+        btn.disabled = false;
+      }, 10);
+    }
+
+    document.getElementById('simulate-a').addEventListener('click', () => runSweep('A'));
+    document.getElementById('simulate-b').addEventListener('click', () => runSweep('B'));
+    document.getElementById('export-a').addEventListener('click', () => { if (lastSweepA) downloadCSV('A', lastSweepA); });
+    document.getElementById('export-b').addEventListener('click', () => { if (lastSweepB) downloadCSV('B', lastSweepB); });
+
+    // ---- Resizable divider between viewport and plots ----
+    {
+      const handle = document.getElementById('resize-handle');
+      const plots  = document.getElementById('plots');
+      const main   = document.getElementById('main');
+      let dragging = false, startY = 0, startH = 0;
+
+      handle.addEventListener('mousedown', e => {
+        dragging = true;
+        startY   = e.clientY;
+        startH   = plots.offsetHeight;
+        handle.classList.add('dragging');
+        document.body.style.cssText += ';cursor:row-resize;user-select:none';
+        e.preventDefault();
+      });
+      document.addEventListener('mousemove', e => {
+        if (!dragging) return;
+        const newH = Math.max(120, Math.min(main.offsetHeight - 120, startH + (startY - e.clientY)));
+        plots.style.height = newH + 'px';
+        window.dispatchEvent(new Event('resize'));
+      });
+      document.addEventListener('mouseup', () => {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove('dragging');
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+      });
+    }
+
+    configChangeCallback = () => {
+      syncSliders();
+      rebuildScene();
+      debugFieldStep0();
+      clearPlots();
+      lastSweepA = lastSweepB = null;
+    };
+
+    async function handleURLParams() {
+      const params     = new URLSearchParams(window.location.search);
+      const configFile = params.get('config');
+      if (configFile) {
+        if (window.location.protocol === 'file:') {
+          console.warn('[URL params] ?config= requires an HTTP server (e.g. python -m http.server). Config not loaded.');
+        } else {
+          try {
+            const resp   = await fetch(configFile);
+            const loaded = await resp.json();
+            if (!applyConfig(loaded)) console.warn('[URL params] Config missing required fields:', configFile);
+          } catch (e) {
+            console.warn('[URL params] Failed to load config:', configFile, e);
+          }
+        }
+      }
+
+      const stepAParam = params.get('stepA');
+      const stepBParam = params.get('stepB');
+      if (stepAParam !== null) {
+        const sa = document.getElementById('slider-a');
+        sa.value = Math.min(Math.max(0, parseInt(stepAParam, 10)), state.dofA.steps);
+        document.getElementById('slider-a-val').textContent = sa.value;
+        applyFixturePose();
+      }
+      if (stepBParam !== null) {
+        const sb = document.getElementById('slider-b');
+        sb.value = Math.min(Math.max(0, parseInt(stepBParam, 10)), state.dofB.steps);
+        document.getElementById('slider-b-val').textContent = sb.value;
+        applyFixturePose();
+      }
+
+      const simulate = params.get('simulate') || '';
+      if (simulate.includes('A') && state.magnets.length && state.sensors.length) {
+        executeSweep('A', +document.getElementById('slider-b').value);
+      }
+      if (simulate.includes('B') && state.magnets.length && state.sensors.length) {
+        executeSweep('B', +document.getElementById('slider-a').value);
+      }
+
+      const exportParam = params.get('export') || '';
+      window.__sim_export = {};
+      if (exportParam.includes('A') && lastSweepA) {
+        window.__sim_export.A = buildCSV('A', lastSweepA);
+        downloadCSV('A', lastSweepA);
+      }
+      if (exportParam.includes('B') && lastSweepB) {
+        window.__sim_export.B = buildCSV('B', lastSweepB);
+        downloadCSV('B', lastSweepB);
+      }
+      window.__sim_export_ready = true;
+    }
+
+    await handleURLParams();
+
+  </script>
+</body>
+</html>

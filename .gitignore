@@ -1,0 +1,8 @@
+# Config files — keep only the default
+*.json
+!default_config.json
+
+# Simulation exports and logs
+exports/
+logs/
+*.log

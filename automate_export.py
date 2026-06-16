@@ -1,0 +1,125 @@
+"""
+Batch CSV export automation for multi-magnet-simulation.
+
+Starts a local HTTP server, then uses Playwright to drive index.html via URL
+parameters for each config × sweep combination. Downloads are intercepted and
+saved to the exports/ directory with descriptive names.
+
+Setup (one-time):
+    pip install playwright
+    playwright install chromium
+
+Usage:
+    python automate_export.py
+"""
+
+import asyncio
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+PORT = 8000
+BASE_URL = f"http://localhost:{PORT}/index.html"
+OUTPUT_DIR = Path("exports")
+DOWNLOAD_TIMEOUT_MS = 60_000  # 60 s per sweep
+
+CONFIGS = [
+    "config_2x2magnet_6+2sensor.json",
+    # "config_3magnetSmCo_6sensor.json",
+    # "config_2x2magnetSmCo_6sensor_6mm.json",
+    # "magnet_sim_config_2magnet_6sensor.json",
+    # "magnet_sim_config_2magnet_6sensor_fw.json",
+    # "magnet_sim_config_2magnet_6sensor_bw.json",
+]
+
+# Sweep A while holding B fixed at each of these step indices
+SWEEP_A_B_FIXED = list(range(13))        # 0 .. 12
+
+# Sweep B while holding A fixed at each of these step indices
+SWEEP_B_A_FIXED = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60]
+
+
+def build_jobs():
+    jobs = []
+    for config in CONFIGS:
+        stem = Path(config).stem
+        for b_step in SWEEP_A_B_FIXED:
+            jobs.append(dict(
+                config=config,
+                sweep="A",
+                fixed_param="stepB",
+                fixed_step=b_step,
+                url=f"{BASE_URL}?config={quote(config)}&stepB={b_step}&simulate=A&export=A",
+                dest=OUTPUT_DIR / f"{stem}_dofA_Bstep{b_step}.csv",
+            ))
+        for a_step in SWEEP_B_A_FIXED:
+            jobs.append(dict(
+                config=config,
+                sweep="B",
+                fixed_param="stepA",
+                fixed_step=a_step,
+                url=f"{BASE_URL}?config={quote(config)}&stepA={a_step}&simulate=B&export=B",
+                dest=OUTPUT_DIR / f"{stem}_dofB_Astep{a_step}.csv",
+            ))
+    return jobs
+
+
+async def run_jobs(jobs):
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        sys.exit("playwright not installed. Run: pip install playwright && playwright install chromium")
+
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    total = len(jobs)
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+
+        for i, job in enumerate(jobs, 1):
+            print(f"[{i}/{total}] sweep {job['sweep']} | {job['config']} | {job['fixed_param']}={job['fixed_step']}", end=" ... ", flush=True)
+            page = await browser.new_page()
+            try:
+                await page.goto(job["url"], wait_until="load")
+                # Wait for handleURLParams() async work (config fetch + sweep) to finish.
+                # a.click() on a non-attached element during page init is blocked by Chromium's
+                # user-gesture policy in headless mode, so we read the CSV via evaluate() instead.
+                await page.wait_for_function("window.__sim_export_ready === true", timeout=DOWNLOAD_TIMEOUT_MS)
+                which = job["sweep"]
+                csv_data = await page.evaluate(f"window.__sim_export?.['{which}']")
+                if csv_data:
+                    job["dest"].write_text(csv_data, encoding="utf-8")
+                    print(f"saved → {job['dest'].name}")
+                else:
+                    print("FAILED: no CSV data (check config file name or that magnets/sensors are defined)")
+            except Exception as exc:
+                print(f"FAILED: {exc}")
+            finally:
+                await page.close()
+
+        await browser.close()
+
+    print(f"\nDone. {total} files in {OUTPUT_DIR}/")
+
+
+def main():
+    jobs = build_jobs()
+    print(f"Starting HTTP server on port {PORT} ...")
+    server = subprocess.Popen(
+        [sys.executable, "-m", "http.server", str(PORT)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1.5)  # give server time to bind
+
+    try:
+        asyncio.run(run_jobs(jobs))
+    finally:
+        server.terminate()
+        server.wait()
+
+
+if __name__ == "__main__":
+    main()
