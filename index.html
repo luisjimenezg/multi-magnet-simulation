@@ -1091,9 +1091,11 @@
     }
 
     function paintPolesByCharge(geom, dir) {
-      // Pole-color by surface charge: sign of (magnetization · outward face normal).
-      // Correct for radially-magnetized bodies — the outer and inner cylindrical walls
-      // get OPPOSITE poles, and faces tangential to M (flat caps) are left neutral.
+      // Pole-color a radially-magnetized body by surface charge. The poles live on the
+      // cylindrical walls (M lies in the local XY plane): the whole outer wall is one
+      // pole and the whole inner wall the opposite, colored by the SIGN of (M · normal)
+      // so the curved surface is fully colored. The flat caps (normal along the local
+      // axis +Z, perpendicular to M) carry no pole and are left neutral gray.
       const g = geom.index ? geom.toNonIndexed() : geom;
       const pos = g.attributes.position;
       const nrm = g.attributes.normal;
@@ -1105,8 +1107,9 @@
       for (let t = 0; t < pos.count; t += 3) {
         // flat faces: the 3 vertices share a normal — sample the first.
         n.set(nrm.getX(t), nrm.getY(t), nrm.getZ(t));
-        const d = n.dot(M);
-        const col = d > 0.35 ? POLE_NORTH : d < -0.35 ? POLE_SOUTH : POLE_NEUTRAL;
+        const col = Math.abs(n.z) > 0.7          // axial-facing → a flat cap → no pole
+          ? POLE_NEUTRAL
+          : (n.dot(M) >= 0 ? POLE_NORTH : POLE_SOUTH);
         for (let k = 0; k < 3; k++) {
           colors[(t + k) * 3] = col.r; colors[(t + k) * 3 + 1] = col.g; colors[(t + k) * 3 + 2] = col.b;
         }
