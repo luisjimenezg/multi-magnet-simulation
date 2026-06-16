@@ -8,7 +8,7 @@ A single-file browser app for simulating the magnetic field produced by an array
 
 Magnetic-field computation runs on a small Python backend (`server.py`) that uses
 [Magpylib](https://magpylib.readthedocs.io) for analytic fields and supports cylinder, rectangular
-(cuboid), and ring magnets with axial, diametric, and radial-multipole polarization. The browser
+(cuboid), ring, and sphere magnets with axial, diametric, and radial-multipole polarization. The browser
 handles the UI, the 3D viewport, and pose interpolation, and calls the backend for field values.
 
 ### Run the backend (required for field computation)
@@ -66,31 +66,34 @@ The fixture moves with the DOFs during simulation. Think of it as the moving par
 
 ## Magnets
 
-Each magnet is defined in the **fixture frame** (i.e., relative to the fixture, not the world). When the fixture moves, all magnets move with it. Magnets can be cylinders, rectangular blocks (cuboids), or rings.
+Each magnet is defined in the **fixture frame** (i.e., relative to the fixture, not the world). When the fixture moves, all magnets move with it. Magnets can be cylinders, rectangular blocks (cuboids), rings, or spheres.
 
-| Field                 | Description                                                                       |
-| --------------------- | --------------------------------------------------------------------------------- |
-| `Br`                  | Remanence in **mT** (e.g. 1000 mT for a typical N35 neodymium magnet)             |
-| `shape`               | `cylinder`, `cuboid`, or `ring`                                                   |
-| `polarization`        | `axial`, `diametric` (cylinder/cuboid), or `radial` (ring)                        |
-| `polAngle`            | Transverse polarization azimuth in **degrees** (diametric/radial only)            |
-| `polePairs`           | Ring radial multipole: number of pole pairs → `2·polePairs` alternating sectors   |
-| `position` (x, y, z)  | Center of the magnet in the **fixture frame** (mm)                                |
-| `northPole` (x, y, z) | Unit vector defining the magnet **axis** (local +Z) in the **fixture frame**      |
+| Field                 | Description                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `Br`                  | Remanence in **mT** (e.g. 1000 mT for a typical N35 neodymium magnet)                          |
+| `shape`               | `cylinder`, `cuboid`, `ring`, or `sphere`                                                      |
+| `polarization`        | `axial`, `diametric` (cylinder/cuboid/sphere), or `radial` (ring). Sphere is always diametric. |
+| `polAngle`            | Transverse polarization azimuth in **degrees** (diametric/radial only)                         |
+| `polePairs`           | Ring radial multipole: number of pole pairs → `2·polePairs` alternating sectors                |
+| `poleSplit`           | Ring radial only: split each sector axially into two equal halves with flipped polarity         |
+| `position` (x, y, z)  | Center of the magnet in the **fixture frame** (mm)                                             |
+| `northPole` (x, y, z) | Unit vector defining the magnet **axis** (local +Z) in the **fixture frame**                   |
 
 **Shape-specific dimensions** (mm):
 
 | Shape      | Fields                                                              |
-| ---------- | ------------------------------------------------------------------ |
-| `cylinder` | `diameter`, `height`                                               |
+| ---------- | ------------------------------------------------------------------- |
+| `cylinder` | `diameter`, `height`                                                |
 | `cuboid`   | `sx`, `sy`, `sz` (sides along fixture-local x, y, and the axis z)  |
-| `ring`     | `innerDiameter`, `outerDiameter`, `height`                         |
+| `ring`     | `innerDiameter`, `outerDiameter`, `height`                          |
+| `sphere`   | `diameter`                                                          |
 
 **Polarization modes:**
 
-- **axial** — magnetized along the magnet axis (`northPole`). North pole faces the `northPole` direction.
-- **diametric** — uniform transverse magnetization (perpendicular to the axis), rotated by `polAngle` about the axis.
+- **axial** — magnetized along the magnet axis (`northPole`). North pole faces the `northPole` direction. (Cylinder, cuboid, ring.)
+- **diametric** — uniform transverse magnetization (perpendicular to the axis), rotated by `polAngle` about the axis. (Cylinder, cuboid, sphere — sphere is always diametric.)
 - **radial** (ring only) — multipole: the ring is split into `2·polePairs` equal sectors, each uniformly magnetized in its local radial direction with **alternating sign**. `polePairs = 1` is equivalent to a diametric (2-pole) ring; `polePairs = 2` gives one alternating pole per quadrant; etc.
+  - **`poleSplit`** (ring radial): each sector is further split axially into a top half and a bottom half, where the bottom half has the opposite polarity. A 2-pole-pair ring with `poleSplit` looks like four curved magnets arranged in a ring.
 
 The `northPole` vector sets the magnet axis (local +Z). For diametric/radial polarization the transverse pattern's reference direction is set by `polAngle`. The vector is normalized automatically.
 

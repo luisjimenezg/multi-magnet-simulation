@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A browser app (`index.html`) that simulates the magnetic field produced by an array of magnets (cylinder, cuboid, or ring) at a set of linear Hall effect sensors. The use case is designing a device that encodes a mechanical button position as a detectable magnetic field pattern. Field computation runs on a Python backend (`server.py`) using Magpylib; the browser owns the UI, the 3D viewport, and pose interpolation.
+A browser app (`index.html`) that simulates the magnetic field produced by an array of magnets (cylinder, cuboid, ring, or sphere) at a set of linear Hall effect sensors. The use case is designing a device that encodes a mechanical button position as a detectable magnetic field pattern. Field computation runs on a Python backend (`server.py`) using Magpylib; the browser owns the UI, the 3D viewport, and pose interpolation.
 
 ## Running
 
@@ -39,7 +39,7 @@ Sections in order:
 ### Core domains
 
 **Configuration** — User-editable parameters for:
-- Magnets (flat object): `Br` (mT), `shape` (`cylinder`/`cuboid`/`ring`), `polarization` (`axial`/`diametric`/`radial`), `polAngle` (deg), `polePairs` (int), shape dims (`diameter`/`height`, or `sx`/`sy`/`sz`, or `innerDiameter`/`outerDiameter`/`height`), `position {x,y,z}` and `northPole {x,y,z}` (axis = local +Z) in fixture frame. `normalizeMagnet` backfills missing fields so old configs load as axial cylinders.
+- Magnets (flat object): `Br` (mT), `shape` (`cylinder`/`cuboid`/`ring`/`sphere`), `polarization` (`axial`/`diametric` for cyl/cuboid/sphere, `axial`/`radial` for ring), `polAngle` (deg), `polePairs` (int, ring radial), `poleSplit` (bool, ring radial — splits each sector axially into two halves with flipped polarity), shape dims (`diameter`/`height`, or `sx`/`sy`/`sz`, or `innerDiameter`/`outerDiameter`/`height`, or `diameter` alone for sphere), `position {x,y,z}` and `northPole {x,y,z}` (axis = local +Z) in fixture frame. `normalizeMagnet` backfills missing fields so old configs load as axial cylinders.
 - Fixture: `origin {x,y,z}` and `orientation {ax,ay,az,angle}` (axis + degrees), both in world frame
 - DOFs: two independent degrees of freedom (A and B), each a flat object:
   ```js
@@ -61,15 +61,22 @@ Sections in order:
 - `type.startsWith('world-')` identifies world DOFs; `type.includes('rotation')` identifies rotation DOFs
 
 **Magnetic field computation (backend, `server.py`)** — `POST /api/field` builds Magpylib sources from posed magnets and returns the field projected onto each sensor axis. `build_sources(mag)` maps shape+polarization to Magpylib magnets in the magnet **local frame** (local +Z = axis), then sets each source's `position`/`orientation` to the per-step world pose path:
-- cylinder/cuboid axial → `(0,0,Br)`; diametric → `Br·(cos polAngle, sin polAngle, 0)`
-- cylinder → `magpy.magnet.Cylinder`; cuboid → `Cuboid`; ring → `CylinderSegment`
-- ring radial → `2·polePairs` `CylinderSegment` sectors, each polarized in its local radial direction with alternating sign (`polePairs=1` ≡ diametric 2-pole ring)
+- axial polarization → `(0,0,Br)`; diametric → `Br·(cos polAngle, sin polAngle, 0)`
+- cylinder → `magpy.magnet.Cylinder`; cuboid → `Cuboid`; ring → `CylinderSegment`; sphere → `Sphere` (always diametric)
+- ring radial → `2·polePairs` `CylinderSegment` sectors, each polarized radially with alternating sign (`polePairs=1` ≡ diametric 2-pole ring); `polAngle` applied as a rigid Z-spin on the world orientation (not per-sector rotation) to keep sectors in unspun frame
+- ring radial `poleSplit` → each sector becomes **two** `CylinderSegment` sources (height h/2), one at local +h/4 (original polarity) and one at local −h/4 (flipped polarity); offsets rotated into world space via `rot.apply(local_off)` before adding to world position
+- `build_sources` returns a flat list; internally uses `pieces = [(src, local_offset), …]` to track per-source local Z offsets; non-zero only for poleSplit halves
 - Units: mT in → mT out (field is linear in polarization, scale-invariant in length — no conversion factor). v5 `polarization=` / v4 `magnetization=` fallback.
 - One `Collection`, `getB(observers)` over the path → shape `(nSteps, nSensors, 3)`, projected per sensor.
 
 The retained in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are the original cylinder reference (validation only). `compare_magpylib.py` checks `bCylinder` vs Magpylib; `test_backend.py` checks `server.build_sources` vs `bCylinder`.
 
-**3D visualization** — Three.js r170 via ES module importmap. Z-up convention (`camera.up = (0,0,1)`). Camera starts at `(30,-40,25)`. Grid lies in XY plane (`GridHelper` rotated `PI/2` around X). Corner axes gizmo rendered via scissor test in bottom-left 120×120 px with `axesScene`/`axesCamera`. `makeMagnetMesh` renders cylinder (`CylinderGeometry`), cuboid (`BoxGeometry`), or ring (`ExtrudeGeometry` of a holed `Shape`, axis rotated +Z→+Y); mesh axis is +Y, then the group rotates +Y onto `northPole`. Axial magnets are bicolor (north=red, south=blue, split along the axis); diametric/radial use a neutral material. Sensors: ArrowHelper + TorusGeometry. DOF sliders start at step 0.
+**3D visualization** — Three.js r170 via ES module importmap. Z-up convention (`camera.up = (0,0,1)`). Camera starts at `(30,-40,25)`. Grid lies in XY plane (`GridHelper` rotated `PI/2` around X). Corner axes gizmo rendered via scissor test in bottom-left 120×120 px with `axesScene`/`axesCamera`. `makeMagnetMesh` renders:
+- cylinder → `CylinderGeometry` (rotateX PI/2 so axis is +Z); cuboid → `BoxGeometry`; ring axial → `ExtrudeGeometry` of holed `Shape`; sphere → `SphereGeometry`
+- All non-radial shapes use `paintPoles(geom, dir)` + `matPole` (vertex colors): hard per-triangle coloring by sign of `centroid · magnetization_dir`; dir = +Z for axial, transverse for diametric/sphere
+- Ring radial → solid alternating-color wedges via `ringSectorGeom(ri, ro, h, a0, a1, zCenter=0)` + `matNorth`/`matSouth`. `ringSectorGeom` extrudes an annular sector arc and translates it to `zCenter`. With `poleSplit`: each sector renders two half-height wedges at `zCenter = ±h/4` with flipped materials
+- Orientation: `qnp` aligns local +Z with `northPole`; for ring radial an additional `qz` (polAngle about Z) is composed: `qnp.multiply(qz)`
+- Sensors: ArrowHelper + TorusGeometry. DOF sliders start at step 0.
 
 **Layout** — `#main` uses `flex-direction: column`. Between `#viewport` (flex:1) and `#plots` sits `#resize-handle` (6 px drag bar). Dragging updates `plots.style.height` and dispatches `window resize` so Plotly reflows. Min plot height 120 px, min viewport height 120 px.
 
@@ -103,5 +110,5 @@ All from `cdn.jsdelivr.net`. Three.js **must** use `examples/jsm/` (not `example
 - `bCylinder` unit correctness: with all lengths in mm and Br in mT, the `Br * R * dz * dphi / (4π * r³)` factor already yields mT
 - `renderSidebar()` saves/restores `<details open>` states via `id`-keyed map before replacing innerHTML — prevents collapse on config edit
 - All `<details>` have stable ids: `det-fixture`, `det-magnets`, `det-dof-a`, `det-dof-b`, `det-sensors`
-- Sidebar `<select>`s (`data-magnet-select` for shape/polarization, `data-dof-type` for DOF type) re-render the sidebar on change; changing `shape` coerces an invalid `polarization` (e.g. `radial`→`axial` when leaving `ring`)
+- Sidebar `<select>`s (`data-magnet-select` for shape/polarization, `data-dof-type` for DOF type) re-render the sidebar on change; changing `shape` coerces polarization: `sphere`→`diametric` (forced), `ring`+`diametric`→`axial`, non-ring+`radial`→`axial`. `poleSplit` is a `type=checkbox` with `data-path`; the sidebar `input` listener detects `e.target.type === 'checkbox'` and sets `e.target.checked` instead of parsing a number. Sphere always-diametric is shown as a static label (no `<select>`) in `polarizationRows`.
 - `server.py` serves static files (same-origin, no CORS) and `/api/field`; `automate_export.py` launches it instead of `python -m http.server`
