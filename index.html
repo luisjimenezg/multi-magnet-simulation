@@ -980,11 +980,12 @@
     let renderer, camera, controls, scene, fixtureGroup, sensorGroup, axesScene, axesCamera;
 
     // Shared materials — created once after THREE is available
-    const matPole    = new THREE.MeshLambertMaterial({ vertexColors: true });   // pole-colored magnets
+    const matPole    = new THREE.MeshLambertMaterial({ vertexColors: true });   // axial/diametric (per-vertex)
+    const matNorth   = new THREE.MeshLambertMaterial({ color: 0xdd2222 });       // solid red  — radial sector N
+    const matSouth   = new THREE.MeshLambertMaterial({ color: 0x2244cc });       // solid blue — radial sector S
     const matSensor  = new THREE.MeshBasicMaterial({ color: 0x00ffaa, side: THREE.DoubleSide });
-    const POLE_NORTH   = new THREE.Color(0xdd2222);   // red
-    const POLE_SOUTH   = new THREE.Color(0x2244cc);   // blue
-    const POLE_NEUTRAL = new THREE.Color(0x6c7480);   // gray (surface with no pole)
+    const POLE_NORTH = new THREE.Color(0xdd2222);   // red
+    const POLE_SOUTH = new THREE.Color(0x2244cc);   // blue
 
     function makeAxisLabel(text, color) {
       const canvas = document.createElement('canvas');
@@ -1090,34 +1091,6 @@
       return g;
     }
 
-    function paintPolesByCharge(geom, dir) {
-      // Pole-color a radially-magnetized body by surface charge. The poles live on the
-      // cylindrical walls (M lies in the local XY plane): the whole outer wall is one
-      // pole and the whole inner wall the opposite, colored by the SIGN of (M · normal)
-      // so the curved surface is fully colored. The flat caps (normal along the local
-      // axis +Z, perpendicular to M) carry no pole and are left neutral gray.
-      const g = geom.index ? geom.toNonIndexed() : geom;
-      const pos = g.attributes.position;
-      const nrm = g.attributes.normal;
-      const M = new THREE.Vector3(dir.x, dir.y, dir.z);
-      if (M.lengthSq() < 1e-9) M.set(0, 0, 1); else M.normalize();
-
-      const colors = new Float32Array(pos.count * 3);
-      const n = new THREE.Vector3();
-      for (let t = 0; t < pos.count; t += 3) {
-        // flat faces: the 3 vertices share a normal — sample the first.
-        n.set(nrm.getX(t), nrm.getY(t), nrm.getZ(t));
-        const col = Math.abs(n.z) > 0.7          // axial-facing → a flat cap → no pole
-          ? POLE_NEUTRAL
-          : (n.dot(M) >= 0 ? POLE_NORTH : POLE_SOUTH);
-        for (let k = 0; k < 3; k++) {
-          colors[(t + k) * 3] = col.r; colors[(t + k) * 3 + 1] = col.g; colors[(t + k) * 3 + 2] = col.b;
-        }
-      }
-      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      return g;
-    }
-
     function ringSectorGeom(ri, ro, h, a0, a1) {
       // Annular sector (ri..ro, angles a0..a1) extruded along +Z, centered on z.
       const sh = new THREE.Shape();
@@ -1141,17 +1114,14 @@
       const group = new THREE.Group();
 
       if (shape === 'ring' && pol === 'radial') {
+        // Solid alternating wedges — like slicing the ring with a knife, each sector one color.
         const ri = Math.max(m.innerDiameter / 2, 0.01), ro = m.outerDiameter / 2, h = m.height;
         const p = Math.max(1, Math.floor(m.polePairs || 1));
         const nseg = 2 * p;
-        const base = (m.polAngle || 0) * Math.PI / 180;
         for (let k = 0; k < nseg; k++) {
           const a0 = k * 2 * Math.PI / nseg, a1 = (k + 1) * 2 * Math.PI / nseg;
-          const theta = (a0 + a1) / 2 + base;
-          const sign  = (k % 2 === 0) ? 1 : -1;
-          const dir   = new THREE.Vector3(Math.cos(theta), Math.sin(theta), 0).multiplyScalar(sign);
-          // Radial magnetization → color by surface charge so inner/outer walls are opposite poles.
-          group.add(new THREE.Mesh(paintPolesByCharge(ringSectorGeom(ri, ro, h, a0, a1), dir), matPole));
+          const mat = (k % 2 === 0) ? matNorth : matSouth;
+          group.add(new THREE.Mesh(ringSectorGeom(ri, ro, h, a0, a1), mat));
         }
       } else {
         let geom;
@@ -1181,11 +1151,16 @@
         group.add(new THREE.Mesh(paintPoles(geom, dir), matPole));
       }
 
-      // Align local +Z with north-pole direction (matches magnetLocalToFixture)
+      // Align local +Z with north-pole direction (matches magnetLocalToFixture).
       const npDir = new THREE.Vector3(m.northPole.x, m.northPole.y, m.northPole.z);
-      if (npDir.lengthSq() > 1e-10) {
-        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), npDir.normalize());
+      const qnp = new THREE.Quaternion();
+      if (npDir.lengthSq() > 1e-10) qnp.setFromUnitVectors(new THREE.Vector3(0, 0, 1), npDir.normalize());
+      if (shape === 'ring' && pol === 'radial') {
+        // polAngle spins the whole multipole pattern about the axis (matches the backend).
+        const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (m.polAngle || 0) * Math.PI / 180);
+        qnp.multiply(qz);
       }
+      group.quaternion.copy(qnp);
       group.position.set(m.position.x, m.position.y, m.position.z);
       return group;
     }

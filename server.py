@@ -89,12 +89,14 @@ def build_sources(mag):
             # Radial multipole: 2*polePairs equal sectors, each uniformly magnetized in its
             # local radial direction with alternating sign. polePairs=1 sums to a uniform
             # transverse vector => a 2-pole diametric ring; polePairs=2 => one pole per quadrant.
+            # polAngle is applied as a rigid Z-spin on the orientation (see end block), so the
+            # sector polarizations are built in the unspun frame.
             p = max(1, int(mag.get("polePairs", 1)))
             nseg = 2 * p
             for k in range(nseg):
                 phi1 = k * 360.0 / nseg
                 phi2 = (k + 1) * 360.0 / nseg
-                theta = math.radians((phi1 + phi2) / 2.0) + pol_angle
+                theta = math.radians((phi1 + phi2) / 2.0)
                 sign = 1.0 if k % 2 == 0 else -1.0
                 pol = (sign * Br * math.cos(theta), sign * Br * math.sin(theta), 0.0)
                 srcs.append(
@@ -106,6 +108,14 @@ def build_sources(mag):
     pos = np.asarray(mag["position"], dtype=float)        # (n, 3) world, per step
     quat = np.asarray(mag["orientation"], dtype=float)    # (n, 4) xyzw, per step
     rot = Rotation.from_quat(quat)
+
+    # For radial rings, polAngle spins the entire multipole pattern about the magnet axis.
+    # Build the spin in the local frame; compose with the world rotation so the sectors
+    # rotate as a rigid body — matching the display's qnp.multiply(qz) approach.
+    if shape == "ring" and pol_mode != "axial" and mag.get("polAngle", 0.0) != 0.0:
+        spin = Rotation.from_euler("z", float(mag.get("polAngle", 0.0)), degrees=True)
+        rot = rot * spin
+
     for s in srcs:
         s.position = pos
         s.orientation = rot
