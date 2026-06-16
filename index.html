@@ -982,8 +982,9 @@
     // Shared materials — created once after THREE is available
     const matPole    = new THREE.MeshLambertMaterial({ vertexColors: true });   // pole-colored magnets
     const matSensor  = new THREE.MeshBasicMaterial({ color: 0x00ffaa, side: THREE.DoubleSide });
-    const POLE_NORTH = new THREE.Color(0xdd2222);   // red
-    const POLE_SOUTH = new THREE.Color(0x2244cc);   // blue
+    const POLE_NORTH   = new THREE.Color(0xdd2222);   // red
+    const POLE_SOUTH   = new THREE.Color(0x2244cc);   // blue
+    const POLE_NEUTRAL = new THREE.Color(0x6c7480);   // gray (surface with no pole)
 
     function makeAxisLabel(text, color) {
       const canvas = document.createElement('canvas');
@@ -1089,6 +1090,31 @@
       return g;
     }
 
+    function paintPolesByCharge(geom, dir) {
+      // Pole-color by surface charge: sign of (magnetization · outward face normal).
+      // Correct for radially-magnetized bodies — the outer and inner cylindrical walls
+      // get OPPOSITE poles, and faces tangential to M (flat caps) are left neutral.
+      const g = geom.index ? geom.toNonIndexed() : geom;
+      const pos = g.attributes.position;
+      const nrm = g.attributes.normal;
+      const M = new THREE.Vector3(dir.x, dir.y, dir.z);
+      if (M.lengthSq() < 1e-9) M.set(0, 0, 1); else M.normalize();
+
+      const colors = new Float32Array(pos.count * 3);
+      const n = new THREE.Vector3();
+      for (let t = 0; t < pos.count; t += 3) {
+        // flat faces: the 3 vertices share a normal — sample the first.
+        n.set(nrm.getX(t), nrm.getY(t), nrm.getZ(t));
+        const d = n.dot(M);
+        const col = d > 0.35 ? POLE_NORTH : d < -0.35 ? POLE_SOUTH : POLE_NEUTRAL;
+        for (let k = 0; k < 3; k++) {
+          colors[(t + k) * 3] = col.r; colors[(t + k) * 3 + 1] = col.g; colors[(t + k) * 3 + 2] = col.b;
+        }
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return g;
+    }
+
     function ringSectorGeom(ri, ro, h, a0, a1) {
       // Annular sector (ri..ro, angles a0..a1) extruded along +Z, centered on z.
       const sh = new THREE.Shape();
@@ -1121,7 +1147,8 @@
           const theta = (a0 + a1) / 2 + base;
           const sign  = (k % 2 === 0) ? 1 : -1;
           const dir   = new THREE.Vector3(Math.cos(theta), Math.sin(theta), 0).multiplyScalar(sign);
-          group.add(new THREE.Mesh(paintPoles(ringSectorGeom(ri, ro, h, a0, a1), dir), matPole));
+          // Radial magnetization → color by surface charge so inner/outer walls are opposite poles.
+          group.add(new THREE.Mesh(paintPolesByCharge(ringSectorGeom(ri, ro, h, a0, a1), dir), matPole));
         }
       } else {
         let geom;
