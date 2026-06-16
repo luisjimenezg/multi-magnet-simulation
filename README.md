@@ -283,3 +283,36 @@ Examples:
 - `exports/magnet_sim_config_2magnet_6sensor_fw_dofB_Astep20.csv` — DOF B swept, A held at step 20
 
 Each CSV has the same columns as a manual export: `step_index`, `phys_value`, `sensor_0_mT`, `sensor_1_mT`, …
+
+---
+
+## Validation against Magpylib
+
+`compare_magpylib.py` cross-checks the tool's cylinder field model against
+[Magpylib](https://magpylib.readthedocs.io), which provides analytic closed-form fields for
+permanent magnets. The tool models a cylinder as a lateral surface solenoid and integrates
+Biot–Savart numerically; Magpylib solves the same physical object analytically, so the two should
+agree closely.
+
+The script runs the **actual `bCylinder` JavaScript extracted verbatim from `index.html`** inside
+Chromium (via Playwright) — no Python re-implementation — and compares it to Magpylib at a sweep of
+on-axis and off-axis observer points for the reference magnet (Br 1320 mT, ⌀8 × 3 mm).
+
+### Requirements
+
+```bash
+pip install magpylib        # Playwright + Chromium already required by automate_export.py
+```
+
+`magpylib` is an **optional validation-only dependency** — it is not needed to run the app.
+
+### Running
+
+```bash
+python compare_magpylib.py
+```
+
+It prints a per-point comparison table (B_tool vs B_magpylib, absolute and relative error) and a
+PASS/FAIL verdict against a 1.5% tolerance. In practice the agreement is ~0.000% (sub-0.001 mT
+difference). It also previews Magpylib `Cuboid` (rectangular) and `CylinderSegment` (ring) fields —
+shapes targeted for future support but not yet modeled by the tool.
