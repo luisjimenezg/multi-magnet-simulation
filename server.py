@@ -14,7 +14,7 @@ onto each sensor axis: results[sensor][step] in mT.
 
 Units: all lengths in mm, fields in mT. Magpylib's field is linear in
 polarization and scale-invariant in length, so polarization in mT + geometry in
-mm yields B directly in mT (matches the app and compare_magpylib.py).
+mm yields B directly in mT.
 
 Run:
     pip install -r requirements.txt

@@ -1,6 +1,6 @@
 # Multi-Magnet Simulation
 
-A single-file browser app for simulating the magnetic field produced by an array of cylindrical magnets at a set of linear Hall effect sensors. The intended use case is designing a device that encodes a mechanical button position as a detectable magnetic field pattern.
+A single-file browser app for simulating the magnetic field produced by an array of magnets (cylinder, cuboid, ring, or sphere) at a set of linear Hall effect sensors. The intended use case is designing a device that encodes a mechanical button position as a detectable magnetic field pattern.
 
 ---
 
@@ -75,18 +75,18 @@ Each magnet is defined in the **fixture frame** (i.e., relative to the fixture, 
 | `polarization`        | `axial`, `diametric` (cylinder/cuboid/sphere), or `radial` (ring). Sphere is always diametric. |
 | `polAngle`            | Transverse polarization azimuth in **degrees** (diametric/radial only)                         |
 | `polePairs`           | Ring radial multipole: number of pole pairs → `2·polePairs` alternating sectors                |
-| `poleSplit`           | Ring radial only: split each sector axially into two equal halves with flipped polarity         |
+| `poleSplit`           | Ring radial only: split each sector axially into two equal halves with flipped polarity        |
 | `position` (x, y, z)  | Center of the magnet in the **fixture frame** (mm)                                             |
 | `northPole` (x, y, z) | Unit vector defining the magnet **axis** (local +Z) in the **fixture frame**                   |
 
 **Shape-specific dimensions** (mm):
 
-| Shape      | Fields                                                              |
-| ---------- | ------------------------------------------------------------------- |
-| `cylinder` | `diameter`, `height`                                                |
-| `cuboid`   | `sx`, `sy`, `sz` (sides along fixture-local x, y, and the axis z)  |
-| `ring`     | `innerDiameter`, `outerDiameter`, `height`                          |
-| `sphere`   | `diameter`                                                          |
+| Shape      | Fields                                                            |
+| ---------- | ----------------------------------------------------------------- |
+| `cylinder` | `diameter`, `height`                                              |
+| `cuboid`   | `sx`, `sy`, `sz` (sides along fixture-local x, y, and the axis z) |
+| `ring`     | `innerDiameter`, `outerDiameter`, `height`                        |
+| `sphere`   | `diameter`                                                        |
 
 **Polarization modes:**
 
@@ -320,14 +320,14 @@ reference implementation (Magpylib *is* the runtime, so any such comparison woul
 
 The tests cover:
 
-| # | What is tested | How |
-|---|---------------|-----|
-| 1–4 | Axial cylinder, cuboid, ring — on-axis field is along +Z | Symmetry: Bx = By = 0 on the magnet axis |
-| 2 | Diametric cylinder — on-axis field is transverse | Symmetry: Bz = 0 on the Z-axis |
-| 5 | Ring radial `polePairs=1` == full diametric ring | Equivalence: two half-rings with identical polarization sum to one full ring |
-| 6–7 | Sphere diametric — transverse on-axis field; exact 1/r³ dipole falloff | A uniformly magnetised sphere produces an exact dipole field outside |
-| 8–9 | `poleSplit` — source count doubles; half-sources at ±h/4 | Geometry: count and position of the Magpylib sources created |
-| 10 | `poleSplit` far-field falls off faster than non-split | Falloff exponent: B(50)/B(100) ≈ 8 (dipole) for non-split, ≈ 16 (quadrupole) for split |
+| #   | What is tested                                                         | How                                                                                    |
+| --- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1–4 | Axial cylinder, cuboid, ring — on-axis field is along +Z               | Symmetry: Bx = By = 0 on the magnet axis                                               |
+| 2   | Diametric cylinder — on-axis field is transverse                       | Symmetry: Bz = 0 on the Z-axis                                                         |
+| 5   | Ring radial `polePairs=1` == full diametric ring                       | Equivalence: two half-rings with identical polarization sum to one full ring           |
+| 6–7 | Sphere diametric — transverse on-axis field; exact 1/r³ dipole falloff | A uniformly magnetised sphere produces an exact dipole field outside                   |
+| 8–9 | `poleSplit` — source count doubles; half-sources at ±h/4               | Geometry: count and position of the Magpylib sources created                           |
+| 10  | `poleSplit` far-field falls off faster than non-split                  | Falloff exponent: B(50)/B(100) ≈ 8 (dipole) for non-split, ≈ 16 (quadrupole) for split |
 
 ```bash
 python test_backend.py

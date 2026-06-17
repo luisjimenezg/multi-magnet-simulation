@@ -17,7 +17,7 @@ Open `http://localhost:8000/index.html`. The viewport and config editing work fr
 
 ## Architecture
 
-The frontend lives in one `index.html` file with inline `<style>` and `<script>` blocks (script tag is `type="module"` for Three.js ES module imports); CDN libraries only, no frontend build step. **Field physics lives in `server.py`** (Flask + Magpylib): the browser computes per-step magnet world poses (Three.js) and POSTs them with the sensors to `/api/field`, which returns the field projected onto each sensor axis. The in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are retained as a **validation-only reference** (extracted by `compare_magpylib.py`) and are **not called at runtime**.
+The frontend lives in one `index.html` file with inline `<style>` and `<script>` blocks (script tag is `type="module"` for Three.js ES module imports); CDN libraries only, no frontend build step. **Field physics lives in `server.py`** (Flask + Magpylib): the browser computes per-step magnet world poses (Three.js) and POSTs them with the sensors to `/api/field`, which returns the field projected onto each sensor axis. The in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are retained as the **original cylinder reference** and are **not called at runtime** (backend physics is covered by `test_backend.py`).
 
 ### File structure inside index.html
 
@@ -84,6 +84,8 @@ The retained in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are the orig
 
 **Simulation** — async `sweepDOF(which, fixedStep)` iterates step 0..`dof.steps`. For each step it computes every magnet's world pose via `magnetWorldPose` (decompose `fixtureWorldMatrix(...) · magnetLocalToFixture(m)` into position + quaternion), accumulates per-magnet `position`/`orientation` arrays, then POSTs `{ nSteps, magnets, sensors }` to `/api/field` once. Returns `{ n, xs, results }` (`xs` = Float64Array of physical values; `results` = Array\<Float64Array\> one per sensor). On fetch failure the status area shows a "backend required" message.
 
+**Simulate button gating** — `sweepBlockReason(dof)` returns a string when a sweep cannot run meaningfully (no magnets, no sensors, `steps < 1`, or `from === to`), or `null` when it can. `updateSimControls()` disables the relevant Simulate button, sets a tooltip, and writes the reason into the status span; called on init, every config change, and in `runSweep`'s `.finally`. When blocked, the status span shows the reason (e.g. *"Empty range (from = to)"*); when unblocked, it shows the sweep result count and is never overwritten by `updateSimControls`.
+
 **Plotting** — Plotly.js 2.35.2 via `Plotly.react`. One trace per sensor with distinct colors (`TRACE_COLORS`). Dark theme. x-axis = physical DOF value, y-axis = B (mT). Title shows fixed DOF value. `clearPlots()` called on every config change. Simulate buttons set `aria-busy` while the async sweep awaits the backend, cleared in `.finally()`.
 
 **Export** — `downloadCSV(which, sweep)`: columns `step_index, phys_value, sensor_0_mT, …` downloaded as `dofA_sweep.csv` / `dofB_sweep.csv`.
@@ -111,4 +113,5 @@ All from `cdn.jsdelivr.net`. Three.js **must** use `examples/jsm/` (not `example
 - `renderSidebar()` saves/restores `<details open>` states via `id`-keyed map before replacing innerHTML — prevents collapse on config edit
 - All `<details>` have stable ids: `det-fixture`, `det-magnets`, `det-dof-a`, `det-dof-b`, `det-sensors`
 - Sidebar `<select>`s (`data-magnet-select` for shape/polarization, `data-dof-type` for DOF type) re-render the sidebar on change; changing `shape` coerces polarization: `sphere`→`diametric` (forced), `ring`+`diametric`→`axial`, non-ring+`radial`→`axial`. `poleSplit` is a `type=checkbox` with `data-path`; the sidebar `input` listener detects `e.target.type === 'checkbox'` and sets `e.target.checked` instead of parsing a number. Sphere always-diametric is shown as a static label (no `<select>`) in `polarizationRows`.
+- `normalizeMagnet` applies the same shape→polarization coercion on config load, so a hand-edited or older config with `shape:"sphere", polarization:"axial"` is corrected before the display or backend sees it.
 - `server.py` serves static files (same-origin, no CORS) and `/api/field`; `automate_export.py` launches it instead of `python -m http.server`

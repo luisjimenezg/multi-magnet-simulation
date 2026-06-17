@@ -438,7 +438,13 @@
     }
     function normalizeMagnet(m) {
       // Fill any fields missing from an older config so it still loads (defaults => axial cylinder).
-      return Object.assign(defaultMagnet(), m);
+      const out = Object.assign(defaultMagnet(), m);
+      // Coerce polarization to a value valid for the shape (matches the shape-change UI logic and
+      // the backend, which always treats a sphere as diametric and a ring as axial/radial).
+      if (out.shape === 'sphere') out.polarization = 'diametric';
+      if (out.shape === 'ring'   && out.polarization === 'diametric') out.polarization = 'axial';
+      if (out.shape !== 'ring'   && out.polarization === 'radial')    out.polarization = 'axial';
+      return out;
     }
     function defaultSensor() {
       return { position: { x: 0, y: 0, z: 10 }, axis: { x: 0, y: 0, z: 1 } };
@@ -468,7 +474,7 @@
     //   Runtime field computation now happens on the Python backend
     //   (server.py, via POST /api/field using Magpylib). These functions
     //   are retained as the original cylinder reference implementation and
-    //   are the oracle extracted by compare_magpylib.py. They are NOT called
+    //   are NOT called
     //   at runtime.
     //   - Biot-Savart numerical integration over cylinder surface
     //   - Field at a world-frame point from one magnet (local → world)
@@ -1395,6 +1401,8 @@
 
     let lastSweepA = null, lastSweepB = null;
 
+    // (updateSimControls is defined below; the initial call lives after configChangeCallback.)
+
     async function executeSweep(which, fixedStep) {
       const sweep = await sweepDOF(which, fixedStep);
       sweep.fixedStep = fixedStep;
@@ -1406,8 +1414,34 @@
       return sweep;
     }
 
+    function sweepBlockReason(dof) {
+      // Why a sweep can't run (null => sweepable). Drives the disabled state + hint.
+      if (!state.magnets.length) return 'Add a magnet to simulate';
+      if (!state.sensors.length) return 'Add a sensor to simulate';
+      if (!(dof.steps >= 1))     return 'Steps must be ≥ 1';
+      if (Math.abs(dof.to - dof.from) < 1e-12) return 'Empty range (from = to)';
+      return null;
+    }
+
+    function updateSimControls() {
+      // Enable/disable each Simulate button and explain why when it's blocked.
+      // Only writes the status span when blocked, so a successful sweep's
+      // "N steps × M sensors" message is never clobbered.
+      ['A', 'B'].forEach(which => {
+        const dof    = which === 'A' ? state.dofA : state.dofB;
+        const reason = sweepBlockReason(dof);
+        const btn    = document.getElementById(`simulate-${which.toLowerCase()}`);
+        btn.disabled = reason !== null;
+        btn.title    = reason || '';
+        if (reason !== null) {
+          document.getElementById(`status-${which.toLowerCase()}`).textContent = reason;
+        }
+      });
+    }
+
     function runSweep(which) {
-      if (!state.magnets.length || !state.sensors.length) return;
+      const dof = which === 'A' ? state.dofA : state.dofB;
+      if (sweepBlockReason(dof)) { updateSimControls(); return; }
       const fixedStep = +document.getElementById(which === 'A' ? 'slider-b' : 'slider-a').value;
       const btn       = document.getElementById(`simulate-${which.toLowerCase()}`);
       btn.setAttribute('aria-busy', 'true');
@@ -1420,7 +1454,7 @@
         })
         .finally(() => {
           btn.removeAttribute('aria-busy');
-          btn.disabled = false;
+          updateSimControls();   // restore correct enabled state (may still be blocked)
         });
     }
 
@@ -1464,7 +1498,10 @@
       rebuildScene();
       clearPlots();
       lastSweepA = lastSweepB = null;
+      updateSimControls();   // re-evaluate sweepability after clearPlots resets the status spans
     };
+
+    updateSimControls();     // set the initial enabled state for the loaded config
 
     async function handleURLParams() {
       const params     = new URLSearchParams(window.location.search);

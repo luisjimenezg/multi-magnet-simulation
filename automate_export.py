@@ -25,20 +25,18 @@ BASE_URL = f"http://localhost:{PORT}/index.html"
 OUTPUT_DIR = Path("exports")
 DOWNLOAD_TIMEOUT_MS = 60_000  # 60 s per sweep
 
+# Config files to process (must be in the project root). default_config.json ships with
+# the repo; point this at your own configs for batch runs. Step indices below must fit
+# each config's dofA.steps / dofB.steps (out-of-range steps are clamped by the app).
 CONFIGS = [
-    "config_2x2magnet_6+2sensor.json",
-    # "config_3magnetSmCo_6sensor.json",
-    # "config_2x2magnetSmCo_6sensor_6mm.json",
-    # "magnet_sim_config_2magnet_6sensor.json",
-    # "magnet_sim_config_2magnet_6sensor_fw.json",
-    # "magnet_sim_config_2magnet_6sensor_bw.json",
+    "default_config.json",
 ]
 
-# Sweep A while holding B fixed at each of these step indices
+# Sweep A while holding B fixed at each of these step indices (0 .. dofB.steps)
 SWEEP_A_B_FIXED = list(range(13))        # 0 .. 12
 
-# Sweep B while holding A fixed at each of these step indices
-SWEEP_B_A_FIXED = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60]
+# Sweep B while holding A fixed at each of these step indices (0 .. dofA.steps)
+SWEEP_B_A_FIXED = [0, 5, 10, 15, 20]
 
 
 def build_jobs():
