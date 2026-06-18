@@ -211,11 +211,32 @@
     /* Fixture cards sit a level above their nested magnet cards. */
     #det-fixtures > .item-card { border-color: var(--pico-primary, #5588ff); }
     #det-fixtures > .item-card .item-card { background: rgba(255,255,255,0.02); }
-    .fixture-name {
+    /* Fixture card summary: name on left, remove button on right */
+    details.item-card > summary.item-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+      margin-bottom: 0;
+    }
+    details.item-card > summary.item-header::marker,
+    details.item-card > summary.item-header::-webkit-details-marker { display: none; }
+    details.item-card[open] > summary.item-header { margin-bottom: 0.4rem; }
+    .fixture-summary-name {
       font-weight: 600;
       font-size: 0.82rem;
       flex: 1;
-      margin: 0 0.4rem 0 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fixture-summary-name::before { content: '▶ '; font-size: 0.6rem; opacity: 0.6; }
+    details.item-card[open] > summary .fixture-summary-name::before { content: '▼ '; }
+    .fixture-name {
+      font-weight: 600;
+      font-size: 0.82rem;
+      width: 100%;
+      margin: 0 0 0.3rem 0;
       padding: 0.1rem 0.3rem;
       height: auto;
     }
@@ -371,11 +392,19 @@
       margin: 0;
       accent-color: #5588ff;
     }
-    .dof-slider-row > span:last-child {
+    .dof-slider-row > span:nth-last-child(2) {
       width: 28px;
       text-align: right;
       color: #aaa;
       font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .slider-phys {
+      width: 68px;
+      text-align: right;
+      color: #6af;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
     }
   </style>
 </head>
@@ -650,7 +679,8 @@
     // ================================================================
 
     function storeConfig() {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const payload = Object.assign({}, state, { sliderSteps: currentSteps() });
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url  = URL.createObjectURL(blob);
       const a    = document.createElement('a');
       a.href     = url;
@@ -689,9 +719,20 @@
     function applyConfig(loaded) {
       migrateConfig(loaded);
       if (loaded.fixtures && loaded.sensors && Array.isArray(loaded.dofs) && loaded.dofs.length >= 1) {
+        const savedSteps = Array.isArray(loaded.sliderSteps) ? loaded.sliderSteps : null;
+        delete loaded.sliderSteps;
         state = loaded;
         renderSidebar();
         notifyConfigChange();
+        if (savedSteps) {
+          state.dofs.forEach((_, i) => {
+            const el = sliderEl(i);
+            if (!el || savedSteps[i] == null) return;
+            el.value = Math.min(Math.max(0, savedSteps[i]), +el.max);
+            updateSliderDisplay(i, el.value);
+          });
+          applyFixturePose();
+        }
         return true;
       }
       return false;
@@ -845,11 +886,13 @@
       const magnetsBody = f.magnets.length
         ? f.magnets.map((m, mi) => buildMagnetItem(m, fi, mi)).join('')
         : '<p class="empty-msg">No magnets added.</p>';
-      return `<div class="item-card">
-        <div class="item-header">
-          <input class="fixture-name" data-path="fixtures.${fi}.name" value="${(f.name ?? '').replace(/"/g, '&quot;')}" autocomplete="off">
+      const name = (f.name ?? `Fixture ${fi}`).replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      return `<details id="det-fixture-${fi}" class="item-card" open>
+        <summary class="item-header">
+          <span class="fixture-summary-name">${name}</span>
           <button type="button" class="btn-remove outline" data-remove-fixture="${fi}">✕</button>
-        </div>
+        </summary>
+        <input class="fixture-name" data-path="fixtures.${fi}.name" value="${(f.name ?? '').replace(/"/g, '&quot;')}" autocomplete="off" placeholder="Fixture name">
         <div class="sub-label">Origin — world frame (mm)</div>
         ${xyzRow(`fixtures.${fi}.origin`, f.origin)}
         <div class="sub-label">Orientation — world frame (axis + deg)</div>
@@ -862,7 +905,7 @@
         <div class="sub-label">Magnets (${f.magnets.length})</div>
         ${magnetsBody}
         <button type="button" class="btn-add outline" data-add-magnet="${fi}">+ Add Magnet</button>
-      </div>`;
+      </details>`;
     }
 
     function buildFixturesSection() {
@@ -999,6 +1042,12 @@
         // Text fields (fixture name) carry their value verbatim; numeric fields parse.
         if (e.target.type === 'text') {
           setAtPath(state, path, e.target.value);
+          // Live-update the fixture summary label so the name reflects while typing.
+          const m = path.match(/^fixtures\.(\d+)\.name$/);
+          if (m) {
+            const span = document.querySelector(`#det-fixture-${m[1]} .fixture-summary-name`);
+            if (span) span.textContent = e.target.value || `Fixture ${m[1]}`;
+          }
           notifyConfigChange();
           return;
         }
@@ -1148,6 +1197,7 @@
           <span>DOF ${dofLabel(i)}</span>
           <input type="range" id="slider-${i}" min="0" max="${d.steps}" value="${prev[i] ?? 0}" step="1">
           <span id="slider-${i}-val">${prev[i] ?? 0}</span>
+          <span id="slider-${i}-phys" class="slider-phys"></span>
         </div>`).join('');
 
       const plots = document.getElementById('plots');
@@ -1166,13 +1216,23 @@
       syncSliders();
     }
 
+    function updateSliderDisplay(i, step) {
+      const d = state.dofs[i];
+      document.getElementById(`slider-${i}-val`).textContent = step;
+      const phys = document.getElementById(`slider-${i}-phys`);
+      if (phys && d) {
+        const unit = d.type.includes('rotation') ? '°' : 'mm';
+        phys.textContent = `${dofValueAt(d, +step).toFixed(2)} ${unit}`;
+      }
+    }
+
     function syncSliders() {
       state.dofs.forEach((d, i) => {
         const el = sliderEl(i);
         if (!el) return;
         el.max = d.steps;
         if (+el.value > d.steps) el.value = d.steps;
-        document.getElementById(`slider-${i}-val`).textContent = el.value;
+        updateSliderDisplay(i, el.value);
       });
     }
 
@@ -1180,7 +1240,7 @@
     document.getElementById('dof-sliders').addEventListener('input', e => {
       if (e.target.type !== 'range') return;
       const i = e.target.id.split('-')[1];
-      document.getElementById(`slider-${i}-val`).textContent = e.target.value;
+      updateSliderDisplay(i, e.target.value);
       applyFixturePose();
     });
 
@@ -1732,7 +1792,7 @@
         const el = sliderEl(i);
         if (!el) return;
         el.value = Math.min(Math.max(0, parseInt(p, 10)), dof.steps);
-        document.getElementById(`slider-${i}-val`).textContent = el.value;
+        updateSliderDisplay(i, el.value);
       });
       applyFixturePose();
 
