@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A browser app (`index.html`) that simulates the magnetic field produced by an array of magnets (cylinder, cuboid, ring, or sphere) at a set of linear Hall effect sensors. The use case is designing a device that encodes a mechanical button position as a detectable magnetic field pattern. Field computation runs on a Python backend (`server.py`) using Magpylib; the browser owns the UI, the 3D viewport, and pose interpolation.
+A browser app (`index.html`) that simulates the magnetic field produced by one or more **fixtures** — independently movable rigid bodies, each carrying its own set of magnets (cylinder, cuboid, ring, or sphere) — at a set of linear Hall effect sensors. The use case is designing a device that encodes a mechanical button position as a detectable magnetic field pattern. There are 1–4 degrees of freedom (A, B, …, addable/removable in the UI), and each drives a selectable subset of the fixtures. Field computation runs on a Python backend (`server.py`) using Magpylib; the browser owns the UI, the 3D viewport, and pose interpolation.
 
 ## Running
 
@@ -29,9 +29,9 @@ Sections in order:
    - **Quaternion / rotation math** — (stub, Three.js handles this)
    - **Simulation engine** — `magnetDims`, `magnetWorldPose`, async `sweepDOF` (builds payload, POSTs `/api/field`)
    - **Config file I/O** — `storeConfig`, `loadConfig`
-   - **UI — sidebar form rendering** — `renderSidebar`, `buildFixtureSection`, `buildMagnetsSection`, `buildDOFSection`, `buildSensorsSection`, `attachSidebarListeners`
-   - **UI — DOF sliders** — `syncSliders`, slider input listeners
-   - **UI — simulate buttons and CSV export** — (stub)
+   - **UI — sidebar form rendering** — `renderSidebar`, `buildFixturesSection` (→ `buildFixtureCard` → nested `buildMagnetItem`), `buildDOFsSection` (→ `buildDOFSection(i, dof)` incl. per-DOF fixture checklist + remove button + **+ Add DOF**), `buildSensorsSection`, `attachSidebarListeners`
+   - **UI — DOF sliders + plot panels** — `renderDynamicControls` (generates `#dof-sliders` + `#plots` from `state.dofs`), `currentSteps`, `syncSliders`, delegated slider `input` listener
+   - **UI — simulate buttons and CSV export** — `executeSweep`/`runSweep` (per DOF index), delegated `#plots` click listener, `drawPlot`/`buildCSV`/`downloadCSV`/`clearPlots`
    - **Three.js scene** — `initThreeScene`, `resizeRenderer`, `makeMagnetMesh`, `makeSensorMesh`, `dofOffsetMatrix`, `fixtureWorldMatrix`, `rebuildScene`, `applyFixturePose`, `animate`
    - **Plotly charts** — (stub)
    - **Bootstrap / init**
@@ -39,25 +39,25 @@ Sections in order:
 ### Core domains
 
 **Configuration** — User-editable parameters for:
-- Magnets (flat object): `Br` (mT), `shape` (`cylinder`/`cuboid`/`ring`/`sphere`), `polarization` (`axial`/`diametric` for cyl/cuboid/sphere, `axial`/`radial` for ring), `polAngle` (deg), `polePairs` (int, ring radial), `poleSplit` (bool, ring radial — splits each sector axially into two halves with flipped polarity), shape dims (`diameter`/`height`, or `sx`/`sy`/`sz`, or `innerDiameter`/`outerDiameter`/`height`, or `diameter` alone for sphere), `position {x,y,z}` and `northPole {x,y,z}` (axis = local +Z) in fixture frame. `normalizeMagnet` backfills missing fields so old configs load as axial cylinders.
-- Fixture: `origin {x,y,z}` and `orientation {ax,ay,az,angle}` (axis + degrees), both in world frame
-- DOFs: two independent degrees of freedom (A and B), each a flat object:
+- Fixtures (array): `state.fixtures` is a list of rigid bodies, each `{ name, origin {x,y,z}, orientation {ax,ay,az,angle} (axis + degrees, both world frame), magnets: [...] }`. Each fixture owns its own magnets. `defaultFixture(name)` / `normalizeFixture(f)` build/backfill a fixture (origin/orientation defaults + `magnets.map(normalizeMagnet)`).
+- Magnets (flat object, nested under a fixture's `magnets`): `Br` (mT), `shape` (`cylinder`/`cuboid`/`ring`/`sphere`), `polarization` (`axial`/`diametric` for cyl/cuboid/sphere, `axial`/`radial` for ring), `polAngle` (deg), `polePairs` (int, ring radial), `poleSplit` (bool, ring radial — splits each sector axially into two halves with flipped polarity), shape dims (`diameter`/`height`, or `sx`/`sy`/`sz`, or `innerDiameter`/`outerDiameter`/`height`, or `diameter` alone for sphere), `position {x,y,z}` and `northPole {x,y,z}` (axis = local +Z) in the **owning fixture's frame**. `normalizeMagnet` backfills missing fields so old configs load as axial cylinders.
+- DOFs (array): `state.dofs` is a **1–4 element** list (`MAX_DOFS = 4`; labels via `dofLabel(i)` → A,B,C,D; default `[defaultDOF(), defaultDOF()]`). Each DOF is a flat object that drives a **subset of fixtures** via a `fixtures` index array:
   ```js
   // Translation
-  { type: 'translation'|'world-translation', px,py,pz, x,y,z, from, to, steps }
+  { type: 'translation'|'world-translation', px,py,pz, x,y,z, from, to, steps, fixtures: [i,…] }
   // Rotation
-  { type: 'rotation'|'world-rotation', px,py,pz, x,y,z, from, to, steps }
+  { type: 'rotation'|'world-rotation', px,py,pz, x,y,z, from, to, steps, fixtures: [i,…] }
   ```
-  `px/py/pz` = axis position (used only for rotation); `x/y/z` = direction/axis; `from/to` = range (mm or deg); `steps` = integer.
-- Sensors: `position {x,y,z}` and `axis {x,y,z}` sensitive-axis unit vector, both in world frame
+  `px/py/pz` = axis position (used only for rotation); `x/y/z` = direction/axis; `from/to` = range (mm or deg); `steps` = integer; `fixtures` = indices of the fixtures this DOF moves. A newly added fixture is appended to **every** DOF's list; a newly added DOF defaults to driving **all** fixtures; on fixture removal each DOF's list is filtered + reindexed.
+- Sensors: `position {x,y,z}` and `axis {x,y,z}` sensitive-axis unit vector, both in world frame (world-fixed — not attached to any fixture).
 
 **Pose interpolation** — `dofOffsetMatrix(dof, step)` returns a Matrix4. At step *i*: `val = lerp(from, to, i/steps)`.
 - Translation: translate by `val` along direction vector
 - Rotation: Rodrigues T₂·R·T₁ around axis through `(px,py,pz)` by `val` degrees
 
-`fixtureWorldMatrix(stepA, stepB)` composes: `result = base * localChain`, then world DOFs are pre-multiplied.
-- Local DOFs: post-multiply the base (`result = base * mA * mB`)
-- World DOFs: pre-multiply the result (`result = mA/mB * base * localChain`)
+`fixtureWorldMatrix(fixtureIndex, steps)` composes the world pose of **one** fixture from `base_f = T(origin_f)·R(orientation_f)` and a per-DOF `steps[]` array (one step value per `state.dofs` entry).
+- A DOF contributes its matrix **only if `dof.fixtures.includes(fixtureIndex)`**; otherwise it is skipped, so untargeted fixtures stay put during that DOF's sweep.
+- Two passes over `state.dofs` **in array order** preserve the original A-then-B ordering for N DOFs: first all **local** DOFs post-multiply the base, then all **world** DOFs pre-multiply the result.
 - `type.startsWith('world-')` identifies world DOFs; `type.includes('rotation')` identifies rotation DOFs
 
 **Magnetic field computation (backend, `server.py`)** — `POST /api/field` builds Magpylib sources from posed magnets and returns the field projected onto each sensor axis. `build_sources(mag)` maps shape+polarization to Magpylib magnets in the magnet **local frame** (local +Z = axis), then sets each source's `position`/`orientation` to the per-step world pose path:
@@ -77,18 +77,21 @@ The retained in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are the orig
 - Ring radial → solid alternating-color wedges via `ringSectorGeom(ri, ro, h, a0, a1, zCenter=0)` + `matNorth`/`matSouth`. `ringSectorGeom` extrudes an annular sector arc and translates it to `zCenter`. With `poleSplit`: each sector renders two half-height wedges at `zCenter = ±h/4` with flipped materials
 - Orientation: `qnp` aligns local +Z with `northPole`; for ring radial an additional `qz` (polAngle about Z) is composed: `qnp.multiply(qz)`
 - Sensors: ArrowHelper + TorusGeometry. DOF sliders start at step 0.
+- **One Three.js `Group` per fixture** (`fixtureGroups[]`, replacing the old single `fixtureGroup`). `rebuildScene` removes the old groups, builds one group per `state.fixtures` entry (its magnet meshes added as children), and adds each to the scene. `applyFixturePose` decomposes `fixtureWorldMatrix(fi, currentSteps())` into each group's transform, so every fixture moves independently per the DOFs that drive it.
 
-**Layout** — `#main` uses `flex-direction: column`. Between `#viewport` (flex:1) and `#plots` sits `#resize-handle` (6 px drag bar). Dragging updates `plots.style.height` and dispatches `window resize` so Plotly reflows. Min plot height 120 px, min viewport height 120 px.
+**Layout** — `#main` uses `flex-direction: column`. Between `#viewport` (flex:1) and `#plots` sits `#resize-handle` (6 px drag bar). Dragging updates `plots.style.height` and dispatches `window resize` so Plotly reflows. Min plot height 120 px, min viewport height 120 px. `#plots` is a CSS grid whose `grid-template-columns` is set inline to `repeat(N,1fr)` (N = DOF count) by `renderDynamicControls`, so the strip divides into one panel per DOF.
 
-**Config I/O** — **Load** button opens a file picker (JSON); **Store** button downloads `magnet_sim_config.json`. `default_config.json` ships alongside `index.html`.
+**Dynamic DOF controls** — the per-DOF sliders (`#dof-sliders`) and plot panels (`#plots`) are **generated from `state.dofs`** by `renderDynamicControls()` (ids `slider-${i}`/`slider-${i}-val`, `simulate-${i}`/`status-${i}`/`export-${i}`/`plot-${i}`; classes `.dof-panel`/`.dof-plot`). It preserves current slider values across a rebuild via an index-keyed snapshot. Called on init, config load, and add/remove DOF; `configChangeCallback` only rebuilds when `state.dofs.length !== renderedDofCount` (else just `syncSliders`), so editing a number never resets slider positions. The static `#dof-sliders`/`#plots` containers carry **delegated** listeners (slider `input`, panel `click` dispatched by `data-dof-index`/`data-act`), so regenerated DOM needs no re-binding.
 
-**Simulation** — async `sweepDOF(which, fixedStep)` iterates step 0..`dof.steps`. For each step it computes every magnet's world pose via `magnetWorldPose` (decompose `fixtureWorldMatrix(...) · magnetLocalToFixture(m)` into position + quaternion), accumulates per-magnet `position`/`orientation` arrays, then POSTs `{ nSteps, magnets, sensors }` to `/api/field` once. Returns `{ n, xs, results }` (`xs` = Float64Array of physical values; `results` = Array\<Float64Array\> one per sensor). On fetch failure the status area shows a "backend required" message.
+**Config I/O** — **Load** opens a file picker (JSON); **Store** downloads `magnet_sim_config.json` (writes the current `state`). `default_config.json` ships alongside `index.html`. `migrateConfig(loaded)` (run by `applyConfig` before validation) upgrades older configs in place: a top-level `fixture` + flat `magnets` is wrapped into a one-element `fixtures` array (each passed through `normalizeFixture`); legacy `dofA`/`dofB` are collapsed into `dofs = [dofA, dofB]`; any DOF lacking a `fixtures` array defaults to driving **all** fixtures. Required keys after migration: `fixtures`, `sensors`, and `dofs` (length ≥ 1).
 
-**Simulate button gating** — `sweepBlockReason(dof)` returns a string when a sweep cannot run meaningfully (no magnets, no sensors, `steps < 1`, or `from === to`), or `null` when it can. `updateSimControls()` disables the relevant Simulate button, sets a tooltip, and writes the reason into the status span; called on init, every config change, and in `runSweep`'s `.finally`. When blocked, the status span shows the reason (e.g. *"Empty range (from = to)"*); when unblocked, it shows the sweep result count and is never overwritten by `updateSimControls`.
+**Simulation** — async `sweepDOF(dofIndex, fixedSteps)` iterates step 0..`dof.steps`, sweeping `state.dofs[dofIndex]` while **holding every other DOF at the step given in `fixedSteps`** (one per DOF). It first flattens every fixture's magnets into one backend payload (tracking each magnet's owning fixture index), then for each step computes every magnet's world pose via `magnetWorldPose(fi, m, steps)` (decompose `fixtureWorldMatrix(fi, steps) · magnetLocalToFixture(m)` into position + quaternion), accumulates per-magnet `position`/`orientation` arrays, and POSTs `{ nSteps, magnets, sensors }` to `/api/field` once. The backend payload is a flat magnet list — **fixture- and DOF-agnostic** (fixtures/DOFs only affect how each magnet's pose path is computed client-side). Returns `{ n, xs, results }`. `runSweep(dofIndex)` builds `fixedSteps` from `currentSteps()` (the live slider positions). On fetch failure the status area shows a "backend required" message.
 
-**Plotting** — Plotly.js 2.35.2 via `Plotly.react`. One trace per sensor with distinct colors (`TRACE_COLORS`). Dark theme. x-axis = physical DOF value, y-axis = B (mT). Title shows fixed DOF value. `clearPlots()` called on every config change. Simulate buttons set `aria-busy` while the async sweep awaits the backend, cleared in `.finally()`.
+**Simulate button gating** — `sweepBlockReason(dof)` returns a string when a sweep cannot run meaningfully (no magnets across all fixtures, no sensors, `steps < 1`, `from === to`, or the DOF drives no existing fixture), or `null` when it can. `updateSimControls()` loops over `state.dofs`, disabling each `simulate-${i}` button, setting a tooltip, and writing the reason into `status-${i}`; called on init, every config change, and in `runSweep`'s `.finally`. When unblocked the status span shows the sweep result count and is never overwritten by `updateSimControls`.
 
-**Export** — `downloadCSV(which, sweep)`: columns `step_index, phys_value, sensor_0_mT, …` downloaded as `dofA_sweep.csv` / `dofB_sweep.csv`.
+**Plotting** — Plotly.js 2.35.2 via `Plotly.react` into `plot-${dofIndex}`. One trace per sensor with distinct colors (`TRACE_COLORS`). Dark theme. x-axis = physical DOF value, y-axis = B (mT). `drawPlot(dofIndex, sweep)` title lists the **held value of every other DOF** (e.g. `DOF A  (B = 12.00°, C = 3.00 mm)`) from `sweep.fixedSteps` via `dofValueAt`. `clearPlots()` (loops `state.dofs`) called on every config change. Simulate buttons set `aria-busy` while the async sweep awaits the backend, cleared in `.finally()`.
+
+**Export** — `downloadCSV(dofIndex, sweep)`: columns `step_index, phys_value, sensor_0_mT, …` downloaded as `dof${label}_sweep.csv` (e.g. `dofA_sweep.csv`, `dofC_sweep.csv`).
 
 ### Coordinate system
 
@@ -111,7 +114,10 @@ All from `cdn.jsdelivr.net`. Three.js **must** use `examples/jsm/` (not `example
 - Rotation DOF: Rodrigues T₂·R·T₁ pattern — translate axis position to origin, rotate, translate back
 - `bCylinder` unit correctness: with all lengths in mm and Br in mT, the `Br * R * dz * dphi / (4π * r³)` factor already yields mT
 - `renderSidebar()` saves/restores `<details open>` states via `id`-keyed map before replacing innerHTML — prevents collapse on config edit
-- All `<details>` have stable ids: `det-fixture`, `det-magnets`, `det-dof-a`, `det-dof-b`, `det-sensors`
-- Sidebar `<select>`s (`data-magnet-select` for shape/polarization, `data-dof-type` for DOF type) re-render the sidebar on change; changing `shape` coerces polarization: `sphere`→`diametric` (forced), `ring`+`diametric`→`axial`, non-ring+`radial`→`axial`. `poleSplit` is a `type=checkbox` with `data-path`; the sidebar `input` listener detects `e.target.type === 'checkbox'` and sets `e.target.checked` instead of parsing a number. Sphere always-diametric is shown as a static label (no `<select>`) in `polarizationRows`.
+- Stable `<details>` ids: `det-fixtures`, `det-dof-${i}` (one per DOF), `det-sensors`
+- Magnet field `data-path`s are nested: `fixtures.{fi}.magnets.{mi}.…` (`setAtPath` walks numeric segments). Magnet `<select>`/remove buttons carry both indices (`data-magnet-select="fixtures.{fi}.magnets.{mi}.shape"`, `data-remove-magnet="{fi}.{mi}"`); **+ Add Magnet** is per-fixture via `data-add-magnet="{fi}"`. Fixtures themselves use `data-remove-fixture="{fi}"` and the top-level `#add-fixture` button.
+- DOF sections are keyed by **index**: data-paths `dofs.{i}.…`, type select `data-dof-type="{i}"` (→ `state.dofs[i].type`), fixture checkboxes `data-dof-fixture="{i}.{fi}"` (toggle `state.dofs[i].fixtures`, no re-render — only `notifyConfigChange`), remove button `data-remove-dof="{i}"` (hidden when 1 DOF left), and the top-level `#add-dof` button (disabled at `MAX_DOFS`). The fixture **name** field is a `type=text` input with `data-path`; the sidebar `input` listener has a `type === 'text'` branch that stores the value verbatim.
+- Sidebar `<select>`s (`data-magnet-select` for shape/polarization, `data-dof-type` for DOF type) re-render the sidebar on change; changing `shape` coerces polarization: `sphere`→`diametric` (forced), `ring`+`diametric`→`axial`, non-ring+`radial`→`axial` (the shape-coerce handler looks up the magnet via `state.fixtures[fi].magnets[mi]` from the path). `poleSplit` is a `type=checkbox` with `data-path`; the sidebar `input` listener detects `e.target.type === 'checkbox'` and sets `e.target.checked` instead of parsing a number. Sphere always-diametric is shown as a static label (no `<select>`) in `polarizationRows`.
 - `normalizeMagnet` applies the same shape→polarization coercion on config load, so a hand-edited or older config with `shape:"sphere", polarization:"axial"` is corrected before the display or backend sees it.
 - `server.py` serves static files (same-origin, no CORS) and `/api/field`; `automate_export.py` launches it instead of `python -m http.server`
+- `handleURLParams` uses a **letter→DOF-index** mapping (`A`→`dofs[0]`, `B`→`dofs[1]`, …): `step{A..D}` set sliders, `simulate`/`export` strings contain letters, `window.__sim_export` is keyed by letter. Letters past the DOF count are ignored. This keeps `automate_export.py` (which uses `stepA`/`stepB`/`simulate=A`) working unchanged.

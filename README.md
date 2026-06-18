@@ -33,7 +33,7 @@ server.py`."*
 
 The app has three main areas:
 
-- **Sidebar (left)** — collapsible sections for configuring the fixture, magnets, DOFs, and sensors, plus Load/Store buttons.
+- **Sidebar (left)** — collapsible sections for configuring the fixtures (each with its own magnets), DOFs, and sensors, plus Load/Store buttons.
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
 
@@ -51,22 +51,31 @@ The 3D viewport grid lies in the XY plane. The corner gizmo in the lower-left sh
 
 ---
 
-## Fixture
+## Fixtures
 
-The fixture is a rigid body that carries all the magnets. Its position in the world is controlled by two parameters:
+A fixture is a rigid body that carries a set of magnets. You can define **several independent
+fixtures**, each with its own magnets and its own pose. Use **+ Add Fixture** in the sidebar to add
+one, the trash icon to remove it, and the name field to label it.
 
 | Field                             | Description                                                                     |
 | --------------------------------- | ------------------------------------------------------------------------------- |
+| `name`                            | Free-text label shown in the sidebar and in each DOF's fixture checklist        |
 | `origin` (x, y, z)                | Position of the fixture origin in the **world frame** (mm)                      |
 | `orientation` (ax, ay, az, angle) | Rotation axis (unit vector) and rotation angle (degrees) in the **world frame** |
+| `magnets`                         | The list of magnets carried by this fixture (see below)                        |
 
-The fixture moves with the DOFs during simulation. Think of it as the moving part of the device — a button or slider mechanism — that the magnets are attached to.
+A fixture moves only with the DOFs that are configured to drive it (see **Degrees of freedom**).
+Think of each fixture as a moving part of the device — a button or slider mechanism — that its
+magnets are attached to. Different fixtures can be driven by different DOFs, so one device can model,
+for example, a slider moved by DOF A alongside a separate rotor moved by DOF B.
 
 ---
 
 ## Magnets
 
-Each magnet is defined in the **fixture frame** (i.e., relative to the fixture, not the world). When the fixture moves, all magnets move with it. Magnets can be cylinders, rectangular blocks (cuboids), rings, or spheres.
+Each magnet belongs to a fixture and is defined in **that fixture's frame** (i.e., relative to the
+fixture, not the world). When the fixture moves, all of its magnets move with it. Magnets can be
+cylinders, rectangular blocks (cuboids), rings, or spheres.
 
 | Field                 | Description                                                                                    |
 | --------------------- | ---------------------------------------------------------------------------------------------- |
@@ -97,7 +106,7 @@ Each magnet is defined in the **fixture frame** (i.e., relative to the fixture, 
 
 The `northPole` vector sets the magnet axis (local +Z). For diametric/radial polarization the transverse pattern's reference direction is set by `polAngle`. The vector is normalized automatically.
 
-Use **+ Add Magnet** in the sidebar to add magnets, and the trash icon to remove them.
+Use **+ Add Magnet** inside a fixture card to add magnets to that fixture, and the trash icon to remove them.
 
 ---
 
@@ -118,7 +127,19 @@ Use **+ Add Sensor** in the sidebar to add sensors.
 
 ## Degrees of freedom (DOFs)
 
-Two independent DOFs (A and B) describe how the fixture can move. During a sweep, one DOF is varied across its full range while the other is held at a fixed step. The DOF sliders in the viewport control the displayed pose.
+DOFs describe how the fixtures can move. The app starts with **two** DOFs (A and B); use **+ Add
+DOF** to add a third and fourth (**up to 4**, labelled A–D), and the ✕ on a DOF section to remove it
+(down to a minimum of one). Each DOF gets its own slider in the viewport and its own panel in the
+bottom plot strip, which divides into one column per DOF.
+
+During a sweep, the swept DOF is varied across its full range while **every other DOF is held at its
+current slider step**. The DOF sliders control the displayed pose.
+
+Each DOF drives a **selectable subset of fixtures**. Each DOF section has a **Drives fixtures**
+checklist — one checkbox per fixture. A DOF only moves the fixtures it is checked for; unchecked
+fixtures stay put while that DOF is swept. A newly added fixture is checked for **all** existing DOFs
+by default, and a newly added DOF drives **all** existing fixtures by default. In a config file this
+is stored as a `fixtures` array of fixture indices on each DOF (e.g. `"fixtures": [0]`).
 
 Each DOF has four types:
 
@@ -174,19 +195,22 @@ Click **Store** to download the current configuration as `magnet_sim_config.json
 
 ```json
 {
-  "fixture": {
-    "origin": { "x": 0, "y": 0, "z": 0 },
-    "orientation": { "ax": 0, "ay": 1, "az": 0, "angle": 0 }
-  },
-  "magnets": [
+  "fixtures": [
     {
-      "Br": 1000,
-      "shape": "cylinder",
-      "polarization": "axial",
-      "diameter": 5,
-      "height": 3,
-      "position": { "x": 0, "y": 0, "z": 0 },
-      "northPole": { "x": 0, "y": 0, "z": 1 }
+      "name": "Fixture 0",
+      "origin": { "x": 0, "y": 0, "z": 0 },
+      "orientation": { "ax": 0, "ay": 1, "az": 0, "angle": 0 },
+      "magnets": [
+        {
+          "Br": 1000,
+          "shape": "cylinder",
+          "polarization": "axial",
+          "diameter": 5,
+          "height": 3,
+          "position": { "x": 0, "y": 0, "z": 0 },
+          "northPole": { "x": 0, "y": 0, "z": 1 }
+        }
+      ]
     }
   ],
   "sensors": [
@@ -195,22 +219,37 @@ Click **Store** to download the current configuration as `magnet_sim_config.json
       "axis": { "x": 0, "y": 0, "z": 1 }
     }
   ],
-  "dofA": {
-    "type": "translation",
-    "px": 0, "py": 0, "pz": 0,
-    "x": 0, "y": 0, "z": 1,
-    "from": 0, "to": 10, "steps": 20
-  },
-  "dofB": {
-    "type": "rotation",
-    "px": 0, "py": 0, "pz": 0,
-    "x": 0, "y": 0, "z": 1,
-    "from": 0, "to": 90, "steps": 20
-  }
+  "dofs": [
+    {
+      "type": "translation",
+      "px": 0, "py": 0, "pz": 0,
+      "x": 0, "y": 0, "z": 1,
+      "from": 0, "to": 10, "steps": 20,
+      "fixtures": [0]
+    },
+    {
+      "type": "rotation",
+      "px": 0, "py": 0, "pz": 0,
+      "x": 0, "y": 0, "z": 1,
+      "from": 0, "to": 90, "steps": 20,
+      "fixtures": [0]
+    }
+  ]
 }
 ```
 
-Required top-level keys: `fixture`, `magnets`, `sensors`, `dofA`, `dofB`. Magnet entries missing `shape`/`polarization`/dimension fields are normalized on load to an axial cylinder, so older configs still work.
+Required top-level keys: `fixtures`, `sensors`, and `dofs` (a 1–4 element array). Each DOF's
+`fixtures` array lists the indices of the fixtures it drives; if omitted, the DOF defaults to driving
+**all** fixtures.
+
+**Backward compatibility:** older configs are migrated automatically on load:
+- A single-fixture config — one top-level `fixture` object plus a flat `magnets` array — is wrapped
+  into a one-element `fixtures` array.
+- The legacy two-DOF keys `dofA` / `dofB` are collapsed into the `dofs` array (`[dofA, dofB]`).
+- DOFs without a `fixtures` array default to driving all fixtures, and magnet entries missing
+  `shape`/`polarization`/dimension fields are normalized to an axial cylinder.
+
+So configs from any earlier version continue to load unchanged.
 
 ---
 
@@ -218,13 +257,15 @@ Required top-level keys: `fixture`, `magnets`, `sensors`, `dofA`, `dofB`. Magnet
 
 You can drive the app entirely from URL parameters — useful for scripted batch runs or repeatable exports.
 
-| Parameter  | Values                   | Effect                                         |
-| ---------- | ------------------------ | ---------------------------------------------- |
-| `config`   | relative file path       | Fetch and load a JSON config file on page load |
-| `stepA`    | integer (0 … dofA.steps) | Set DOF A slider to this step                  |
-| `stepB`    | integer (0 … dofB.steps) | Set DOF B slider to this step                  |
-| `simulate` | `A`, `B`, or `AB`        | Run the specified sweep(s) automatically       |
-| `export`   | `A`, `B`, or `AB`        | Download CSV(s) after simulation               |
+| Parameter      | Values                       | Effect                                                |
+| -------------- | ---------------------------- | ----------------------------------------------------- |
+| `config`       | relative file path           | Fetch and load a JSON config file on page load        |
+| `stepA`…`stepD`| integer (0 … that DOF.steps) | Set the slider for DOF A/B/C/D to this step           |
+| `simulate`     | letters, e.g. `A`, `AB`, `ABC` | Run the specified sweep(s) automatically            |
+| `export`       | letters, e.g. `A`, `AB`, `ABC` | Download CSV(s) after simulation                    |
+
+Letters map to DOFs by position: `A` → first DOF, `B` → second, `C` → third, `D` → fourth. Letters
+beyond the number of configured DOFs are ignored.
 
 Parameters are processed in order: config load → set sliders → simulate → export.
 
