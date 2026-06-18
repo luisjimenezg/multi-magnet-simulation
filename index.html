@@ -469,11 +469,14 @@
       return out;
     }
 
-    let state = {
-      fixtures: [],
-      sensors: [],
-      dofs: [defaultDOF(), defaultDOF()]   // A and B by default; up to MAX_DOFS
-    };
+    function defaultState() {
+      const fix = defaultFixture('Fixture 0');
+      fix.magnets = [defaultMagnet()];
+      const dofA = defaultDOF(); dofA.fixtures = [0];
+      const dofB = defaultDOF(); dofB.fixtures = [0];
+      return { fixtures: [fix], sensors: [], dofs: [dofA, dofB] };
+    }
+    let state = defaultState();
 
     // Replaced by later sections to react to config edits
     let configChangeCallback = () => {};

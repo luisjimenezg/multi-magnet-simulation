@@ -9,22 +9,14 @@
           "Br": 1320,
           "diameter": 8,
           "height": 3,
-          "position": { "x": -6, "y": 0, "z": 0 },
+          "position": { "x": 0, "y": 0, "z": 0 },
           "northPole": { "x": 0, "y": 0, "z": 1 }
-        },
-        {
-          "Br": 1320,
-          "diameter": 8,
-          "height": 3,
-          "position": { "x": 6, "y": 0, "z": 0 },
-          "northPole": { "x": 0, "y": 0, "z": -1 }
         }
       ]
     }
   ],
   "sensors": [
-    { "position": { "x": -6, "y": 0, "z": 5 }, "axis": { "x": 0, "y": 0, "z": 1 } },
-    { "position": { "x":  6, "y": 0, "z": 5 }, "axis": { "x": 0, "y": 0, "z": 1 } }
+    { "position": { "x": 0, "y": 0, "z": 5 }, "axis": { "x": 0, "y": 0, "z": 1 } }
   ],
   "dofs": [
     {
