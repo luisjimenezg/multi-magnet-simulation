@@ -22,6 +22,7 @@ The frontend lives in one `index.html` file with inline `<style>` and `<script>`
 ### File structure inside index.html
 
 Sections in order:
+
 1. `<style>` — full CSS (layout, sidebar, slider overlay)
 2. `<script type="module">` containing sections:
    - **Configuration state** — `state` object, `defaultMagnet/Sensor/DOF()` factories, `normalizeMagnet`
@@ -39,28 +40,34 @@ Sections in order:
 ### Core domains
 
 **Configuration** — User-editable parameters for:
+
 - Fixtures (array): `state.fixtures` is a list of rigid bodies, each `{ name, origin {x,y,z}, orientation {ax,ay,az,angle} (axis + degrees, both world frame), magnets: [...] }`. Each fixture owns its own magnets. `defaultFixture(name)` / `normalizeFixture(f)` build/backfill a fixture (origin/orientation defaults + `magnets.map(normalizeMagnet)`).
 - Magnets (flat object, nested under a fixture's `magnets`): `Br` (mT), `shape` (`cylinder`/`cuboid`/`ring`/`sphere`), `polarization` (`axial`/`diametric` for cyl/cuboid/sphere, `axial`/`radial` for ring), `polAngle` (deg), `polePairs` (int, ring radial), `poleSplit` (bool, ring radial — splits each sector axially into two halves with flipped polarity), shape dims (`diameter`/`height`, or `sx`/`sy`/`sz`, or `innerDiameter`/`outerDiameter`/`height`, or `diameter` alone for sphere), `position {x,y,z}` and `northPole {x,y,z}` (axis = local +Z) in the **owning fixture's frame**. `normalizeMagnet` backfills missing fields so old configs load as axial cylinders.
 - DOFs (array): `state.dofs` is a **1–4 element** list (`MAX_DOFS = 4`; labels via `dofLabel(i)` → A,B,C,D; default `[defaultDOF(), defaultDOF()]`). Each DOF is a flat object that drives a **subset of fixtures** via a `fixtures` index array:
+  
   ```js
   // Translation
   { type: 'translation'|'world-translation', px,py,pz, x,y,z, from, to, steps, fixtures: [i,…] }
   // Rotation
   { type: 'rotation'|'world-rotation', px,py,pz, x,y,z, from, to, steps, fixtures: [i,…] }
   ```
+  
   `px/py/pz` = axis position (used only for rotation); `x/y/z` = direction/axis; `from/to` = range (mm or deg); `steps` = integer; `fixtures` = indices of the fixtures this DOF moves. A newly added fixture is appended to **every** DOF's list; a newly added DOF defaults to driving **all** fixtures; on fixture removal each DOF's list is filtered + reindexed.
 - Sensors: `position {x,y,z}` and `axis {x,y,z}` sensitive-axis unit vector, both in world frame (world-fixed — not attached to any fixture).
 
 **Pose interpolation** — `dofOffsetMatrix(dof, step)` returns a Matrix4. At step *i*: `val = lerp(from, to, i/steps)`.
+
 - Translation: translate by `val` along direction vector
 - Rotation: Rodrigues T₂·R·T₁ around axis through `(px,py,pz)` by `val` degrees
 
 `fixtureWorldMatrix(fixtureIndex, steps)` composes the world pose of **one** fixture from `base_f = T(origin_f)·R(orientation_f)` and a per-DOF `steps[]` array (one step value per `state.dofs` entry).
+
 - A DOF contributes its matrix **only if `dof.fixtures.includes(fixtureIndex)`**; otherwise it is skipped, so untargeted fixtures stay put during that DOF's sweep.
 - Two passes over `state.dofs` **in array order** preserve the original A-then-B ordering for N DOFs: first all **local** DOFs post-multiply the base, then all **world** DOFs pre-multiply the result.
 - `type.startsWith('world-')` identifies world DOFs; `type.includes('rotation')` identifies rotation DOFs
 
 **Magnetic field computation (backend, `server.py`)** — `POST /api/field` builds Magpylib sources from posed magnets and returns the field projected onto each sensor axis. `build_sources(mag)` maps shape+polarization to Magpylib magnets in the magnet **local frame** (local +Z = axis), then sets each source's `position`/`orientation` to the per-step world pose path:
+
 - axial polarization → `(0,0,Br)`; diametric → `Br·(cos polAngle, sin polAngle, 0)`
 - cylinder → `magpy.magnet.Cylinder`; cuboid → `Cuboid`; ring → `CylinderSegment`; sphere → `Sphere` (always diametric)
 - ring radial → `2·polePairs` `CylinderSegment` sectors, each polarized radially with alternating sign (`polePairs=1` ≡ diametric 2-pole ring); `polAngle` applied as a rigid Z-spin on the world orientation (not per-sector rotation) to keep sectors in unspun frame
@@ -72,6 +79,7 @@ Sections in order:
 The retained in-browser `bCylinder`/`fieldAtPoint`/`computeSensors` are the original cylinder reference (validation only, not called at runtime). `test_backend.py` tests `server.build_sources` using analytic properties (symmetry, equivalences, falloff exponents) — not against `bCylinder`, since Magpylib is now the runtime and any such comparison would be circular.
 
 **3D visualization** — Three.js r170 via ES module importmap. Z-up convention (`camera.up = (0,0,1)`). Camera starts at `(30,-40,25)`. Grid lies in XY plane (`GridHelper` rotated `PI/2` around X). Corner axes gizmo rendered via scissor test in bottom-left 120×120 px with `axesScene`/`axesCamera`. `makeMagnetMesh` renders:
+
 - cylinder → `CylinderGeometry` (rotateX PI/2 so axis is +Z); cuboid → `BoxGeometry`; ring axial → `ExtrudeGeometry` of holed `Shape`; sphere → `SphereGeometry`
 - All non-radial shapes use `paintPoles(geom, dir)` + `matPole` (vertex colors): hard per-triangle coloring by sign of `centroid · magnetization_dir`; dir = +Z for axial, transverse for diametric/sphere
 - Ring radial → solid alternating-color wedges via `ringSectorGeom(ri, ro, h, a0, a1, zCenter=0)` + `matNorth`/`matSouth`. `ringSectorGeom` extrudes an annular sector arc and translates it to `zCenter`. With `poleSplit`: each sector renders two half-height wedges at `zCenter = ±h/4` with flipped materials
@@ -99,12 +107,12 @@ Right-handed, Z-up. Units: mm for distances, mT for field values, degrees for an
 
 ## CDN libraries
 
-| Library | Version | CDN URL pattern |
-|---------|---------|-----------------|
-| Pico CSS | v2 | `@picocss/pico@2/css/pico.min.css` |
-| Three.js | r170 | `three@0.170.0/build/three.module.min.js` (ES module via importmap) |
-| Three.js OrbitControls | r170 | `three@0.170.0/examples/jsm/controls/OrbitControls.js` |
-| Plotly.js | 2.35.2 | `plotly.js-dist@2.35.2/plotly.min.js` (UMD, plain script tag) |
+| Library                | Version | CDN URL pattern                                                     |
+| ---------------------- | ------- | ------------------------------------------------------------------- |
+| Pico CSS               | v2      | `@picocss/pico@2/css/pico.min.css`                                  |
+| Three.js               | r170    | `three@0.170.0/build/three.module.min.js` (ES module via importmap) |
+| Three.js OrbitControls | r170    | `three@0.170.0/examples/jsm/controls/OrbitControls.js`              |
+| Plotly.js              | 2.35.2  | `plotly.js-dist@2.35.2/plotly.min.js` (UMD, plain script tag)       |
 
 All from `cdn.jsdelivr.net`. Three.js **must** use `examples/jsm/` (not `examples/js/`, dropped in r126).
 

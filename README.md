@@ -62,7 +62,7 @@ one, the trash icon to remove it, and the name field to label it.
 | `name`                            | Free-text label shown in the sidebar and in each DOF's fixture checklist        |
 | `origin` (x, y, z)                | Position of the fixture origin in the **world frame** (mm)                      |
 | `orientation` (ax, ay, az, angle) | Rotation axis (unit vector) and rotation angle (degrees) in the **world frame** |
-| `magnets`                         | The list of magnets carried by this fixture (see below)                        |
+| `magnets`                         | The list of magnets carried by this fixture (see below)                         |
 
 A fixture moves only with the DOFs that are configured to drive it (see **Degrees of freedom**).
 Think of each fixture as a moving part of the device — a button or slider mechanism — that its
@@ -243,6 +243,7 @@ Required top-level keys: `fixtures`, `sensors`, and `dofs` (a 1–4 element arra
 **all** fixtures.
 
 **Backward compatibility:** older configs are migrated automatically on load:
+
 - A single-fixture config — one top-level `fixture` object plus a flat `magnets` array — is wrapped
   into a one-element `fixtures` array.
 - The legacy two-DOF keys `dofA` / `dofB` are collapsed into the `dofs` array (`[dofA, dofB]`).
@@ -257,12 +258,12 @@ So configs from any earlier version continue to load unchanged.
 
 You can drive the app entirely from URL parameters — useful for scripted batch runs or repeatable exports.
 
-| Parameter      | Values                       | Effect                                                |
-| -------------- | ---------------------------- | ----------------------------------------------------- |
-| `config`       | relative file path           | Fetch and load a JSON config file on page load        |
-| `stepA`…`stepD`| integer (0 … that DOF.steps) | Set the slider for DOF A/B/C/D to this step           |
-| `simulate`     | letters, e.g. `A`, `AB`, `ABC` | Run the specified sweep(s) automatically            |
-| `export`       | letters, e.g. `A`, `AB`, `ABC` | Download CSV(s) after simulation                    |
+| Parameter       | Values                         | Effect                                         |
+| --------------- | ------------------------------ | ---------------------------------------------- |
+| `config`        | relative file path             | Fetch and load a JSON config file on page load |
+| `stepA`…`stepD` | integer (0 … that DOF.steps)   | Set the slider for DOF A/B/C/D to this step    |
+| `simulate`      | letters, e.g. `A`, `AB`, `ABC` | Run the specified sweep(s) automatically       |
+| `export`        | letters, e.g. `A`, `AB`, `ABC` | Download CSV(s) after simulation               |
 
 Letters map to DOFs by position: `A` → first DOF, `B` → second, `C` → third, `D` → fourth. Letters
 beyond the number of configured DOFs are ignored.
