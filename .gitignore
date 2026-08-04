@@ -1,6 +1,7 @@
-# Config files — keep only the default
+# Config files — keep only the default and the shipped demos
 *.json
 !default_config.json
+!demos/*.json
 
 # Simulation exports and logs
 exports/

@@ -27,6 +27,25 @@ server.py`."*
 > Opening `index.html` directly via `file://` gives you the geometry/viewport only; sweeps and
 > `?config=` automation need the server (same-origin `http://localhost:8000`).
 
+### Demos
+
+Three ready-to-load configs live in [`demos/`](demos/), each exercising a different capability.
+With the backend running, open:
+
+```bash
+# 1 fixture, 2 anti-parallel magnets, 1 DOF — differential sensing / stray-field rejection
+http://localhost:8000/index.html?config=demos/demo1_differential_button.json
+
+# 2 fixtures, 2 DOFs — a rotary knob and a plunger moving independently
+http://localhost:8000/index.html?config=demos/demo2_rotary_push.json
+
+# 1 fixture, 3 DOFs — tilt-X, tilt-Y and push, showing cross-axis coupling
+http://localhost:8000/index.html?config=demos/demo3_joystick_3dof.json
+```
+
+See [`demos/README.md`](demos/README.md) for what each one demonstrates and the expected field
+values. You can also load them with the sidebar **Load** button instead of the URL.
+
 ---
 
 ## Interface overview

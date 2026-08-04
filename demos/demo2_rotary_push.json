@@ -1,0 +1,60 @@
+{
+  "_comment": "DEMO 2 - Rotary knob with push. TWO independent fixtures: a diametric rotor that turns about Z (DOF A) and a plunger that presses along Z (DOF B). Each DOF drives only its own fixture. Sensors 0/1 are a co-located X/Y pair that resolve the rotor angle; sensor 2 sits above and reads the plunger. This needs two moving bodies and two DOFs at once.",
+  "fixtures": [
+    {
+      "name": "Rotor",
+      "origin": { "x": 0, "y": 0, "z": 0 },
+      "orientation": { "ax": 0, "ay": 1, "az": 0, "angle": 0 },
+      "magnets": [
+        {
+          "Br": 1320,
+          "shape": "cylinder",
+          "polarization": "diametric",
+          "polAngle": 0,
+          "diameter": 10,
+          "height": 4,
+          "position": { "x": 0, "y": 0, "z": 0 },
+          "northPole": { "x": 0, "y": 0, "z": 1 }
+        }
+      ]
+    },
+    {
+      "name": "Plunger",
+      "origin": { "x": 0, "y": 0, "z": 0 },
+      "orientation": { "ax": 0, "ay": 1, "az": 0, "angle": 0 },
+      "magnets": [
+        {
+          "Br": 1320,
+          "shape": "cylinder",
+          "polarization": "axial",
+          "diameter": 5,
+          "height": 3,
+          "position": { "x": 0, "y": 0, "z": 16 },
+          "northPole": { "x": 0, "y": 0, "z": -1 }
+        }
+      ]
+    }
+  ],
+  "sensors": [
+    { "position": { "x": 0, "y": 0, "z": 6 }, "axis": { "x": 1, "y": 0, "z": 0 } },
+    { "position": { "x": 0, "y": 0, "z": 6 }, "axis": { "x": 0, "y": 1, "z": 0 } },
+    { "position": { "x": 0, "y": 0, "z": 8 }, "axis": { "x": 0, "y": 0, "z": 1 } }
+  ],
+  "dofs": [
+    {
+      "type": "rotation",
+      "px": 0, "py": 0, "pz": 0,
+      "x": 0, "y": 0, "z": 1,
+      "from": 0, "to": 360, "steps": 72,
+      "fixtures": [0]
+    },
+    {
+      "type": "translation",
+      "px": 0, "py": 0, "pz": 0,
+      "x": 0, "y": 0, "z": 1,
+      "from": 0, "to": -3, "steps": 30,
+      "fixtures": [1]
+    }
+  ],
+  "sliderSteps": [0, 0]
+}

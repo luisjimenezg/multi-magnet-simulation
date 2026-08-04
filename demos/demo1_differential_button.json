@@ -1,0 +1,44 @@
+{
+  "_comment": "DEMO 1 - Differential two-magnet push button. Two anti-parallel magnets under two sensors. Pressing moves both magnets toward the sensors; the two sensor signals move in opposite directions, so their difference doubles the useful signal while any uniform stray field cancels. TIMSS cannot express this: it models one magnet.",
+  "fixtures": [
+    {
+      "name": "Button carrier",
+      "origin": { "x": 0, "y": 0, "z": 0 },
+      "orientation": { "ax": 0, "ay": 1, "az": 0, "angle": 0 },
+      "magnets": [
+        {
+          "Br": 1320,
+          "shape": "cylinder",
+          "polarization": "axial",
+          "diameter": 8,
+          "height": 3,
+          "position": { "x": -7, "y": 0, "z": 0 },
+          "northPole": { "x": 0, "y": 0, "z": 1 }
+        },
+        {
+          "Br": 1320,
+          "shape": "cylinder",
+          "polarization": "axial",
+          "diameter": 8,
+          "height": 3,
+          "position": { "x": 7, "y": 0, "z": 0 },
+          "northPole": { "x": 0, "y": 0, "z": -1 }
+        }
+      ]
+    }
+  ],
+  "sensors": [
+    { "position": { "x": -7, "y": 0, "z": 10 }, "axis": { "x": 0, "y": 0, "z": 1 } },
+    { "position": { "x":  7, "y": 0, "z": 10 }, "axis": { "x": 0, "y": 0, "z": 1 } }
+  ],
+  "dofs": [
+    {
+      "type": "translation",
+      "px": 0, "py": 0, "pz": 0,
+      "x": 0, "y": 0, "z": 1,
+      "from": 0, "to": 4, "steps": 40,
+      "fixtures": [0]
+    }
+  ],
+  "sliderSteps": [0]
+}
