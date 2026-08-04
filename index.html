@@ -194,6 +194,16 @@
       margin-bottom: 0.3rem;
     }
     .item-label { font-weight: 600; font-size: 0.82rem; }
+    /* Sensor identity color — matches the 3D loop and the plot trace. */
+    .sensor-swatch {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 0.4rem;
+      flex-shrink: 0;
+      vertical-align: baseline;
+    }
 
     .sub-label {
       font-size: 0.67rem;
@@ -496,6 +506,12 @@
     }
     const MAX_DOFS = 4;
     function dofLabel(i) { return String.fromCharCode(65 + i); }   // 0->A, 1->B, ...
+
+    // Per-sensor identity color, shared by the sidebar swatch, the 3D loop, and the plot trace.
+    // Declared here (not in the Plotly section) because the sidebar and Three.js builders both
+    // reference it from earlier in the file.
+    const TRACE_COLORS = ['#5588ff','#ff5566','#44ddaa','#ffaa33','#cc77ff','#66ddff'];
+    function sensorColor(i) { return TRACE_COLORS[i % TRACE_COLORS.length]; }
     function defaultFixture(name = 'Fixture') {
       return {
         name,
@@ -996,7 +1012,7 @@
     function buildSensorItem(s, i) {
       return `<div class="item-card">
         <div class="item-header">
-          <span class="item-label">Sensor ${i}</span>
+          <span class="item-label"><span class="sensor-swatch" style="background:${sensorColor(i)}"></span>Sensor ${i}</span>
           <button type="button" class="btn-remove outline" data-remove-sensor="${i}">✕</button>
         </div>
         <div class="sub-label">Position — world frame (mm)</div>
@@ -1278,7 +1294,6 @@
     const matPole    = new THREE.MeshLambertMaterial({ vertexColors: true });   // axial/diametric (per-vertex)
     const matNorth   = new THREE.MeshLambertMaterial({ color: 0xdd2222 });       // solid red  — radial sector N
     const matSouth   = new THREE.MeshLambertMaterial({ color: 0x2244cc });       // solid blue — radial sector S
-    const matSensor  = new THREE.MeshBasicMaterial({ color: 0x00ffaa, side: THREE.DoubleSide });
     const POLE_NORTH = new THREE.Color(0xdd2222);   // red
     const POLE_SOUTH = new THREE.Color(0x2244cc);   // blue
 
@@ -1513,7 +1528,7 @@
       return group;
     }
 
-    function makeSensorMesh(s) {
+    function makeSensorMesh(s, si) {
       const axDir = new THREE.Vector3(s.axis.x, s.axis.y, s.axis.z);
       if (axDir.lengthSq() < 1e-10) axDir.set(0, 0, 1);
       axDir.normalize();
@@ -1521,7 +1536,9 @@
       const group = new THREE.Group();
       group.add(new THREE.ArrowHelper(axDir, new THREE.Vector3(), 5, 0xffff44, 1.8, 1.0));
 
-      const torus = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.25, 8, 24), matSensor);
+      // Unlit material so the loop renders the exact hex the plot trace uses.
+      const mat = new THREE.MeshBasicMaterial({ color: sensorColor(si), side: THREE.DoubleSide });
+      const torus = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.25, 8, 24), mat);
       torus.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axDir);
       group.add(torus);
 
@@ -1582,6 +1599,18 @@
       return result;
     }
 
+    // Release geometries/materials held by an object and its descendants. ArrowHelper owns
+    // its own line/cone resources and exposes dispose() (r170).
+    function disposeObject3D(root) {
+      root.traverse(o => {
+        if (typeof o.dispose === 'function') o.dispose();   // ArrowHelper
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
+        }
+      });
+    }
+
     function rebuildScene() {
       fixtureGroups.forEach(g => scene.remove(g));
       fixtureGroups = state.fixtures.map((f, fi) => {
@@ -1597,9 +1626,12 @@
         scene.add(g);
         return g;
       });
+      // Three.js does not auto-dispose on clear(); each sensor owns its own material now,
+      // so release GPU resources before dropping the old meshes.
+      sensorGroup.children.forEach(disposeObject3D);
       sensorGroup.clear();
       state.sensors.forEach((s, si) => {
-        const mesh = makeSensorMesh(s);
+        const mesh = makeSensorMesh(s, si);
         const label = `Sensor ${si}`;
         const arrow = mesh.children.find(c => c.isGroup || c.type === 'ArrowHelper') ?? mesh.children[0];
         mesh.traverse(o => { o.userData.tooltip = label; o.userData.arrowHelper = arrow; });
@@ -1651,8 +1683,6 @@
     // SECTION: Plotly charts + CSV export
     // ================================================================
 
-    const TRACE_COLORS = ['#5588ff','#ff5566','#44ddaa','#ffaa33','#cc77ff','#66ddff'];
-
     function dofValueAt(dof, step) {
       return dof.from + (step / Math.max(dof.steps, 1)) * (dof.to - dof.from);
     }
@@ -1665,7 +1695,7 @@
       const traces = sweep.results.map((arr, i) => ({
         x: xs, y: Array.from(arr),
         mode: 'lines', name: `Sensor ${i}`,
-        line: { color: TRACE_COLORS[i % TRACE_COLORS.length], width: 1.5 }
+        line: { color: sensorColor(i), width: 1.5 }
       }));
 
       // Title lists the held value of every other DOF, e.g. "DOF A  (B = 12.00°, C = 3.00 mm)".
