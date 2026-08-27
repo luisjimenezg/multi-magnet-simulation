@@ -13,7 +13,7 @@
           "diameter": 8,
           "height": 4,
           "position": { "x": 0, "y": 0, "z": 0 },
-          "northPole": { "x": 0, "y": 0, "z": -1 }
+          "orientation": { "ax": 0, "ay": -1, "az": 0, "angle": 180 }
         }
       ]
     }

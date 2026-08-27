@@ -78,7 +78,17 @@ def build_sources(mag):
 
     elif shape == "cuboid":
         sx, sy, sz = float(dims["sx"]), float(dims["sy"]), float(dims["sz"])
-        pol = axial() if pol_mode == "axial" else diametric()
+        # A cuboid has no symmetry axis, so axial/diametric is meaningless for it: the client
+        # sends an explicit magnetization direction in the magnet local frame. Older payloads
+        # without magDir still fall back to the polarization mode.
+        mag_dir = mag.get("magDir")
+        if mag_dir is not None:
+            v = np.asarray(mag_dir, dtype=float)
+            n = np.linalg.norm(v)
+            v = np.array([0.0, 0.0, 1.0]) if n < 1e-12 else v / n
+            pol = tuple(Br * v)
+        else:
+            pol = axial() if pol_mode == "axial" else diametric()
         pieces.append((_make_source(magpy.magnet.Cuboid, pol, dimension=(sx, sy, sz)), ZERO))
 
     elif shape == "sphere":
