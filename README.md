@@ -20,6 +20,9 @@ python server.py
 # then open http://localhost:8000/index.html
 ```
 
+On Windows you can instead double-click **`start_server.bat`**: it starts the server from the repo
+folder and opens the app in your default browser. Close its window to stop the server.
+
 `server.py` serves the app **and** exposes `POST /api/field`. The 3D viewport, config editing, and
 loading/storing configs work without the backend, but **running a sweep (Simulate A/B) requires the
 server** — otherwise the plot area shows *"Field computation requires the backend — run `python

@@ -527,13 +527,18 @@
 
       // A cuboid has no symmetry axis, so axial/diametric is meaningless for it — it carries an
       // explicit magnetization vector instead. Derive one from a legacy polarization if needed.
-      if (out.shape === 'cuboid' && !(m && m.magDir)) {
-        const a = (out.polAngle || 0) * Math.PI / 180;
-        out.magDir = out.polarization === 'diametric'
-          ? { x: Math.cos(a), y: Math.sin(a), z: 0 }
-          : { x: 0, y: 0, z: 1 };
-      }
+      if (out.shape === 'cuboid' && !(m && m.magDir)) out.magDir = polarizationToMagDir(out);
       return out;
+    }
+
+    function polarizationToMagDir(m) {
+      // Explicit local magnetization vector equivalent to an axial/diametric polarization. Rounded
+      // so e.g. polAngle 90° shows as (0, 1, 0) in the inputs, not (6.1e-17, 1, 0).
+      const r = v => Math.abs(v) < 1e-12 ? 0 : +v.toFixed(12);
+      const a = (m.polAngle || 0) * Math.PI / 180;
+      return m.polarization === 'diametric'
+        ? { x: r(Math.cos(a)), y: r(Math.sin(a)), z: 0 }
+        : { x: 0, y: 0, z: 1 };
     }
     function defaultSensor() {
       return { position: { x: 0, y: 0, z: 10 }, axis: { x: 0, y: 0, z: 1 } };
@@ -759,7 +764,15 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nSteps: n, magnets, sensors })
       });
-      if (!resp.ok) throw new Error(`/api/field returned ${resp.status}`);
+      if (!resp.ok) {
+        // The backend IS reachable here — surface its message (e.g. an invalid magnet
+        // dimension) instead of the generic "backend required" hint.
+        let msg = `/api/field returned ${resp.status}`;
+        try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch { /* non-JSON */ }
+        const err = new Error(msg);
+        err.fromBackend = true;
+        throw err;
+      }
       const data = await resp.json();
       const results = data.results.map(arr => Float64Array.from(arr));
       return { n, xs, results };
@@ -1133,10 +1146,15 @@
       attachSidebarListeners();
     }
 
+    // #sidebar itself is static (only its innerHTML is regenerated), so a listener attached to it
+    // survives every renderSidebar(). Attach the delegated `input` handler exactly once — adding it
+    // per render stacked one more copy each time, so a keystroke ran N full scene rebuilds.
+    let sidebarInputBound = false;
+
     function attachSidebarListeners() {
       const sidebar = document.getElementById('sidebar');
 
-      sidebar.addEventListener('input', e => {
+      if (!sidebarInputBound) sidebar.addEventListener('input', e => {
         const path = e.target.dataset.path;
         if (!path) return;
         if (e.target.type === 'checkbox') {
@@ -1163,6 +1181,7 @@
         setAtPath(state, path, value);
         notifyConfigChange();
       });
+      sidebarInputBound = true;
 
       document.getElementById('load-config').addEventListener('click', loadConfig);
       document.getElementById('store-config').addEventListener('click', storeConfig);
@@ -1189,7 +1208,13 @@
       sidebar.querySelectorAll('[data-remove-dof]').forEach(btn => {
         btn.addEventListener('click', () => {
           if (state.dofs.length <= 1) return;
-          state.dofs.splice(+btn.dataset.removeDof, 1);
+          const k = +btn.dataset.removeDof;
+          // Carry each surviving DOF's slider step across the index shift (the rebuild would
+          // otherwise restore them by position, handing B the old A's step, etc.).
+          const steps = currentSteps();
+          steps.splice(k, 1);
+          pendingSliderSteps = steps;
+          state.dofs.splice(k, 1);
           renderSidebar();
           notifyConfigChange();
         });
@@ -1262,22 +1287,20 @@
       sidebar.querySelectorAll('[data-magnet-select]').forEach(sel => {
         sel.addEventListener('change', () => {
           const path = sel.dataset.magnetSelect;
+          // path = fixtures.{fi}.magnets.{mi}.{shape|polarization}
+          const parts = path.split('.');
+          const mm = state.fixtures[+parts[1]].magnets[+parts[3]];
+          const oldShape = mm.shape;
           setAtPath(state, path, sel.value);
           if (path.endsWith('.shape')) {
             // Coerce polarization to a value valid for the new shape.
-            // path = fixtures.{fi}.magnets.{mi}.shape
-            const parts = path.split('.');
-            const mm = state.fixtures[+parts[1]].magnets[+parts[3]];
             if (mm.shape === 'sphere')                                    mm.polarization = 'diametric';
             if (mm.shape === 'ring'   && mm.polarization === 'diametric') mm.polarization = 'axial';
             if (mm.shape !== 'ring'   && mm.polarization === 'radial')    mm.polarization = 'axial';
             // Switching to a cuboid: carry the old polarization over into an explicit direction.
-            if (mm.shape === 'cuboid' && !mm.magDir) {
-              const a = (mm.polAngle || 0) * Math.PI / 180;
-              mm.magDir = mm.polarization === 'diametric'
-                ? { x: Math.cos(a), y: Math.sin(a), z: 0 }
-                : { x: 0, y: 0, z: 1 };
-            }
+            // (Keyed on the shape transition — every magnet already has a default magDir, so a
+            // "missing magDir" test never fired and a diametric magnet silently became +Z.)
+            if (mm.shape === 'cuboid' && oldShape !== 'cuboid') mm.magDir = polarizationToMagDir(mm);
           }
           renderSidebar();
           notifyConfigChange();
@@ -1291,6 +1314,9 @@
     // ================================================================
 
     let renderedDofCount = 0;
+    // Explicit per-DOF slider steps for the next renderDynamicControls (set by DOF removal, whose
+    // index shift makes the default index-keyed snapshot wrong). Consumed once.
+    let pendingSliderSteps = null;
 
     function sliderEl(i)  { return document.getElementById(`slider-${i}`); }
     // Current slider step of every DOF (indexed like state.dofs).
@@ -1302,7 +1328,12 @@
       // Rebuild the per-DOF sliders and plot panels from state.dofs, preserving slider values
       // by index across the rebuild. Called on init / config load / add-remove DOF.
       const prev = {};
-      state.dofs.forEach((_, i) => { const el = sliderEl(i); if (el) prev[i] = el.value; });
+      if (pendingSliderSteps) {
+        pendingSliderSteps.forEach((v, i) => { prev[i] = v; });
+        pendingSliderSteps = null;
+      } else {
+        state.dofs.forEach((_, i) => { const el = sliderEl(i); if (el) prev[i] = el.value; });
+      }
 
       document.getElementById('dof-sliders').innerHTML = state.dofs.map((d, i) => `
         <div class="dof-slider-row">
@@ -1328,9 +1359,13 @@
       syncSliders();
     }
 
-    function updateSliderDisplay(i, step) {
+    function updateSliderDisplay(i, step, keepFrac = false) {
       const d = state.dofs[i];
       document.getElementById(`slider-${i}-val`).textContent = step;
+      // Remember the slider's position as a fraction of its range, so a later change to the
+      // DOF's step count keeps the same physical position (see syncSliders).
+      const el = sliderEl(i);
+      if (el && !keepFrac) el.dataset.frac = +el.max > 0 ? +step / +el.max : 0;
       const phys = document.getElementById(`slider-${i}-phys`);
       if (phys && d) {
         const unit = d.type.includes('rotation') ? '°' : 'mm';
@@ -1342,9 +1377,19 @@
       state.dofs.forEach((d, i) => {
         const el = sliderEl(i);
         if (!el) return;
-        el.max = d.steps;
-        if (+el.value > d.steps) el.value = d.steps;
-        updateSliderDisplay(i, el.value);
+        const steps = Math.max(0, d.steps | 0);
+        if (+el.max !== steps) {
+          // Step count changed: keep the same fraction of the range (same physical value)
+          // instead of the same step index. The stored fraction is left untouched, so
+          // intermediate values while typing (20 → 4 → 40) don't erode it.
+          const frac = el.dataset.frac !== undefined ? +el.dataset.frac
+                     : (+el.max > 0 ? +el.value / +el.max : 0);
+          el.max = steps;
+          el.value = Math.round(frac * steps);
+          updateSliderDisplay(i, el.value, true);
+        } else {
+          updateSliderDisplay(i, el.value);
+        }
       });
     }
 
@@ -1642,6 +1687,7 @@
         }
         // Local magnetization direction (cuboid: explicit magDir; others: from polarization).
         group.add(new THREE.Mesh(paintPoles(geom, magLocalDir(m)), matPole));
+        geom.dispose();   // paintPoles built a new geometry; the source one is no longer needed
       }
 
       // Body orientation within the fixture (matches magnetLocalToFixture).
@@ -1740,7 +1786,13 @@
     }
 
     function rebuildScene() {
-      fixtureGroups.forEach(g => scene.remove(g));
+      // Magnet meshes get fresh geometry on every rebuild (i.e. every numeric keystroke), so free
+      // it — removing a group from the scene does not release its GPU buffers. Materials here
+      // are the shared matPole/matNorth/matSouth and must NOT be disposed.
+      fixtureGroups.forEach(g => {
+        scene.remove(g);
+        g.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      });
       fixtureGroups = state.fixtures.map((f, fi) => {
         const g = new THREE.Group();
         const fixName = f.name || `Fixture ${fi}`;
@@ -1881,11 +1933,16 @@
     rebuildScene();
 
     let lastSweeps = [];   // last sweep per DOF index
+    // Bumped on every config change. A sweep that resolves after the config changed belongs to a
+    // configuration that no longer exists (its DOF may even be gone), so its result is dropped.
+    let configGeneration = 0;
 
     // (updateSimControls is defined below; the initial call lives after configChangeCallback.)
 
     async function executeSweep(dofIndex, fixedSteps) {
+      const gen = configGeneration;
       const sweep = await sweepDOF(dofIndex, fixedSteps);
+      if (gen !== configGeneration) return null;   // stale — config edited while awaiting
       sweep.fixedSteps = fixedSteps;
       lastSweeps[dofIndex] = sweep;
       drawPlot(dofIndex, sweep);
@@ -1930,11 +1987,16 @@
       const btn        = document.getElementById(`simulate-${dofIndex}`);
       btn.setAttribute('aria-busy', 'true');
       btn.disabled = true;
+      const gen = configGeneration;
       executeSweep(dofIndex, fixedSteps)
         .catch(err => {
           console.error(err);
-          document.getElementById(`status-${dofIndex}`).textContent =
-            'Field computation requires the backend — run `python server.py`.';
+          if (gen !== configGeneration) return;            // config changed meanwhile; ignore
+          const st = document.getElementById(`status-${dofIndex}`);
+          if (!st) return;
+          st.textContent = err.fromBackend
+            ? `Backend error: ${err.message}`
+            : 'Field computation requires the backend — run `python server.py`.';
         })
         .finally(() => {
           btn.removeAttribute('aria-busy');
@@ -1982,6 +2044,7 @@
     }
 
     configChangeCallback = () => {
+      configGeneration++;   // invalidates any sweep still in flight
       // Rebuild the per-DOF sliders/panels only when the DOF count changed (add/remove/load),
       // so editing a number doesn't reset slider positions.
       if (state.dofs.length !== renderedDofCount) renderDynamicControls();

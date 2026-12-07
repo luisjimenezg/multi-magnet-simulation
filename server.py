@@ -155,6 +155,12 @@ def build_sources(mag):
     return [s for s, _ in pieces]
 
 
+def _short_error(e):
+    """First line of an exception message, without Magpylib's echoed input array."""
+    msg = str(e).split("\n")[0]
+    return msg.split("; instead received")[0]
+
+
 @app.post("/api/field")
 def field():
     data = request.get_json(force=True)
@@ -165,15 +171,25 @@ def field():
     if not magnets or not sensors:
         return jsonify({"results": [[0.0] * n for _ in sensors]})
 
-    all_srcs = []
-    for m in magnets:
-        all_srcs.extend(build_sources(m))
+    # Bad geometry (zero/negative size, ring inner >= outer, ...) is rejected by Magpylib with
+    # MagpylibBadUserInput. Report it as a 400 with a readable message — the client shows it —
+    # rather than an HTML 500, which the client can't tell apart from "backend not running".
+    try:
+        all_srcs = []
+        for i, m in enumerate(magnets):
+            try:
+                all_srcs.extend(build_sources(m))
+            except Exception as e:
+                raise ValueError(f"magnet {i} ({m.get('shape', 'cylinder')}): {_short_error(e)}") from e
 
-    coll = magpy.Collection(*all_srcs)
-    obs = np.asarray([s["position"] for s in sensors], dtype=float)  # (K, 3)
+        coll = magpy.Collection(*all_srcs)
+        obs = np.asarray([s["position"] for s in sensors], dtype=float)  # (K, 3)
 
-    # One source group + path length n + K observers -> field shape (n, K, 3).
-    B = np.reshape(coll.getB(obs), (n, len(sensors), 3))
+        # One source group + path length n + K observers -> field shape (n, K, 3).
+        B = np.reshape(coll.getB(obs), (n, len(sensors), 3))
+    except Exception as e:
+        app.logger.warning("bad /api/field request: %s", e)
+        return jsonify({"error": _short_error(e)}), 400
 
     results = []
     for si, s in enumerate(sensors):
