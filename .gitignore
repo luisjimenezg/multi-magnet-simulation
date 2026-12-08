@@ -11,3 +11,7 @@ logs/
 # Python
 __pycache__/
 *.pyc
+
+# Local Python environment (start_server.bat / .sh) and the built web site (build_site.py)
+.venv/
+site/

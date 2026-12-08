@@ -1,0 +1,4 @@
+# Batch CSV automation (automate_export.py) - on top of the local version's requirements.
+# After installing, also run once:  playwright install chromium
+-r requirements.txt
+playwright

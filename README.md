@@ -6,39 +6,91 @@ A single-file browser app for simulating the magnetic field produced by an array
 
 ## Quick start
 
-Magnetic-field computation runs on a small Python backend (`server.py`) that uses
-[Magpylib](https://magpylib.readthedocs.io) for analytic fields and supports cylinder, rectangular
-(cuboid), ring, and sphere magnets with axial, diametric, radial-multipole, and (for cuboids)
-free-direction magnetization. The browser
-handles the UI, the 3D viewport, and pose interpolation, and calls the backend for field values.
+The field is computed with [Magpylib](https://magpylib.readthedocs.io) (analytic solutions for
+cylinder, rectangular (cuboid), ring, and sphere magnets with axial, diametric, radial-multipole,
+and — for cuboids — free-direction magnetization). The browser handles the UI, the 3D viewport, and
+pose interpolation. The same physics module, [`field_core.py`](field_core.py), runs in one of two
+places:
 
-### Run the backend (required for field computation)
+| | **Web version** | **Local version** |
+| --- | --- | --- |
+| How | Open the published page | Download, then start `start_server.bat` / `start_server.sh` |
+| Calculation engine | In your browser: Python compiled to WebAssembly ([Pyodide](https://pyodide.org)), in a Web Worker | Native Python: `server.py` on your computer |
+| Speed | 1.4–2.8× slower than native for the compute (fine for typical sweeps) | Fastest |
+| Start-up | ~6 s the first time the engine is needed (loaded in the background) | Immediate |
+| Needs | A browser | Python 3.11+ |
+
+The app picks the engine by itself: if the page comes from a local `server.py` (it answers
+`GET /api/health`), sweeps go to it; otherwise the in-browser engine loads. The sidebar shows which
+one is active (*⚙ Engine: …*); `?engine=browser` or `?engine=server` forces one. Results are
+identical either way (verified to ≤ 1e-8 mT — see [`experiments/`](experiments/)).
+
+### Privacy: your designs stay on your computer
+
+Both versions compute everything on the user's own computer. Configurations, results and exports
+are never uploaded — **Load** reads the file locally, **Store** and **Export CSV** save to disk.
+The published site has no analytics or cookies, and its Content-Security-Policy
+([`_headers`](_headers), also applied by `server.py` locally) lets the page connect only to its own
+site and to jsDelivr (the CDN serving Three.js, Plotly, Pico CSS and Pyodide). The host and the CDN
+see a visitor's IP address and which files are downloaded, never the design. Click the 🔒 line in
+the sidebar for the in-app version of this statement.
+
+URL parameters in the query string (`?param.gap=3`) reach the host's request logs like any URL; put
+them after `#` instead (`index.html#config=…&param.gap=3`), which browsers never send.
+
+### Run the local version
+
+**Windows:** double-click **`start_server.bat`**. **macOS / Linux:** run `sh start_server.sh`.
+
+The first start creates a private Python environment in `.venv` and installs the dependencies
+(about a minute); later starts are immediate, and it reinstalls only when `requirements.txt`
+changes. The script then starts the server and opens `http://localhost:8000/index.html`. Close the
+window (or Ctrl+C) to stop it. Set `MAGNETSIM_NO_BROWSER=1` to start without opening a browser.
+
+Manually:
 
 ```bash
 pip install -r requirements.txt
-python server.py
-# then open http://localhost:8000/index.html
+python server.py            # then open http://localhost:8000/index.html
 ```
-
-On Windows you can instead double-click **`start_server.bat`**: it starts the server from the repo
-folder and opens the app in your default browser. Close its window to stop the server.
 
 `server.py` refuses to start if port 8000 is already taken (typically an older copy still running —
 on Windows a second server could otherwise bind the same port silently and requests would keep going
 to the old one). Stop the other copy, or use `python server.py --port 8010`.
 
-`server.py` serves the app **and** exposes `POST /api/field`. The 3D viewport, config editing, and
-loading/storing configs work without the backend, but **running a sweep (Simulate A/B) requires the
-server** — otherwise the plot area shows *"Field computation requires the backend — run `python
-server.py`."*
+> Opening `index.html` directly via `file://` gives you the geometry/viewport only: browsers don't
+> allow the in-browser engine or `?config=` there. Use the start script, or the web version.
 
-> Opening `index.html` directly via `file://` gives you the geometry/viewport only; sweeps and
-> `?config=` automation need the server (same-origin `http://localhost:8000`).
+### Publish the web version (Cloudflare Pages)
+
+The web version is static — no server code runs online. [`build_site.py`](build_site.py) copies an
+explicit allow-list into `site/`: `index.html`, `field_core.py`, `field_worker.js`, the pinned
+Magpylib wheel in `vendor/`, `default_config.json`, `demos/*.json`, `_headers`, `LICENSE`,
+`THIRD_PARTY_NOTICES.md`, plus a `404.html`. Nothing else in the repository (local configs,
+exports, notes, tooling) is published.
+
+In Cloudflare Pages: *Create a project → Connect to Git* → this repository, framework preset
+*None*, **build command** `python build_site.py`, **build output directory** `site`. Every push
+redeploys. The free plan is enough (static files only; no Workers or Functions are used).
+
+To try the static site locally: `python build_site.py`, then `python -m http.server 8020 --directory site`
+and open `http://localhost:8020` — it has no `/api/health`, so the in-browser engine is used.
+
+Pinned for the web engine (in `field_worker.js`): Pyodide 0.29.3 and Magpylib 5.2.3. Magpylib ≥ 5.2.2
+declares `scipy>=1.17` while every Pyodide release ships SciPy 1.14, so the wheel is unpacked
+directly rather than installed with `micropip`; results were verified identical. Re-run the
+benchmark in `experiments/` before changing either version.
+
+### Download links
+
+The app's 🔒 dialog links to the source code and to `…/releases/latest` for the local version.
+Publish a GitHub release (its automatic *Source code (zip)* is the download) whenever you want the
+local version updated.
 
 ### Demos
 
 Three ready-to-load configs live in [`demos/`](demos/), each exercising a different capability.
-With the backend running, open:
+With the local server running, open (or use the same paths on the web version):
 
 ```bash
 # 2 anti-parallel magnets — differential sensing; parameters, a parameter (gap) sweep, a diff output
@@ -60,7 +112,7 @@ values. You can also load them with the sidebar **Load** button instead of the U
 
 The app has three main areas:
 
-- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load/Store buttons.
+- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load/Store buttons. Under them, the active calculation engine and the 🔒 privacy line (both open an *About* dialog with the privacy details, the source code and the local-version download).
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
 
@@ -428,6 +480,10 @@ You can drive the app entirely from URL parameters — useful for scripted batch
 | `simulate`      | letters, e.g. `A`, `AB`, `ABC` | Run the specified sweep(s) automatically       |
 | `export`        | letters, e.g. `A`, `AB`, `ABC` | Download CSV(s) after simulation               |
 | `param.<name>`  | number or expression           | Override a parameter of the loaded config      |
+| `engine`        | `browser` or `server`          | Force the calculation engine (default: auto)   |
+
+All of them may also be given after `#` instead of `?` (both are read; `#` is never sent to the
+server, so it keeps design values out of the host's logs).
 
 Letters map to DOFs by position: `A` → first DOF, `B` → second, `C` → third, `D` → fourth. Letters
 beyond the number of configured DOFs are ignored.
@@ -457,7 +513,7 @@ Run both sweeps and export both CSVs:
 http://localhost:8000/index.html?config=my_config.json&simulate=AB&export=AB
 ```
 
-> **Note:** these parameters require the app to be served by the backend (`python server.py`), since simulation calls `POST /api/field`. `?config=` additionally needs a server (not `file://`) to fetch the JSON. A warning is printed to the browser console if `?config=` is used under `file://`.
+> **Note:** these parameters need the app served over HTTP (the local server or the web version), not `file://`: `?config=` has to fetch the JSON and sweeps need a calculation engine. A warning is printed to the browser console if `?config=` is used under `file://`. `automate_export.py` uses the local server.
 
 ---
 
@@ -468,54 +524,86 @@ http://localhost:8000/index.html?config=my_config.json&simulate=AB&export=AB
 ### Requirements
 
 ```bash
-pip install -r requirements.txt   # flask, magpylib, numpy, scipy, playwright
+pip install -r requirements-automation.txt   # the local version's requirements + playwright
 playwright install chromium
 ```
 
 ### How it works
 
-1. Starts the field backend (`python server.py`) on port 8000 — serves the app and computes fields.
-2. Opens a headless Chromium browser via Playwright.
-3. For each combination of config file × sweep type × fixed step, navigates to the appropriate URL, waits for the CSV download, and saves it to `exports/` with a descriptive filename.
-4. Shuts down the server when done.
+1. Reads each config file and checks the batch first: DOF letters that don't exist, unknown
+   parameter names, and parameters a DOF slider already drives are errors (nothing runs);
+   out-of-range steps are warnings (the app clamps them).
+2. Starts **its own** `server.py` on a free port (waits until it answers) — so an already-running
+   copy, possibly older, is never used by accident.
+3. Opens headless Chromium (Playwright) and, for every job, loads the app with URL parameters
+   (`config`, `engine=server`, `step…`, `param.…`, `simulate`, `export`), several jobs at a time.
+4. Saves each CSV to `exports/` and updates `exports/manifest.csv`, then stops the server. A job
+   that produced no CSV prints the app's reason (e.g. an expression error) and the script exits
+   with code 1.
 
-### Configuration
+### Option 1 — settings in the file (same as before)
 
-Edit the constants at the top of `automate_export.py`:
+Edit the constants at the top of `automate_export.py` and run `python automate_export.py`:
 
-| Constant              | Default                    | Description                                                |
-| --------------------- | -------------------------- | ---------------------------------------------------------- |
-| `CONFIGS`             | three `.json` files        | Config files to process (must be in the project root)      |
-| `SWEEP_A_B_FIXED`     | `range(13)` — steps 0 … 12 | Sweep DOF A; B is held fixed at each of these step indices |
-| `SWEEP_B_A_FIXED`     | `[0, 10, 20, 30, 40]`      | Sweep DOF B; A is held fixed at each of these step indices |
-| `PORT`                | `8000`                     | HTTP server port                                           |
-| `DOWNLOAD_TIMEOUT_MS` | `60000`                    | Per-sweep timeout in milliseconds                          |
+| Constant             | Default                      | Description                                                                 |
+| -------------------- | ---------------------------- | --------------------------------------------------------------------------- |
+| `CONFIGS`            | `["default_config.json"]`    | Config files to process (paths relative to the project folder)              |
+| `SWEEP_A_B_FIXED`    | `range(13)` — steps 0 … 12   | Sweep DOF A; B is held at each of these step indices (`[]` = no A sweeps)   |
+| `SWEEP_B_A_FIXED`    | `[0, 5, 10, 15, 20]`         | Sweep DOF B; A is held at each of these step indices (`[]` = no B sweeps)   |
+| `PARAM_VARIANTS`     | `{}`                         | e.g. `{"gap": [6, 8, 10], "pitch": [12, 14]}`: every job runs once per combination |
+| `DOWNLOAD_TIMEOUT_S` | `60`                         | Per-sweep timeout in seconds                                                |
+| `PARALLEL_PAGES`     | `4`                          | Sweeps run at the same time                                                 |
 
-### Running
+### Option 2 — command line (no file editing)
 
 ```bash
-python automate_export.py
+# sweep A with B held at steps 0..8, once per gap value
+python automate_export.py my_design.json --sweep A --hold B=0:8 --param gap=6,8,10
+
+# two parameters -> every combination; sweep both A and B
+python automate_export.py my_design.json --sweep AB --hold A=0,20 --hold B=0:12:4 --param pitch=12:16:2 --param gap=5,7
+
+# list the jobs (and run the checks) without running anything
+python automate_export.py my_design.json --sweep A --param gap=6,8 --dry-run
 ```
+
+| Option | Meaning |
+| --- | --- |
+| `CONFIG …` | one or more config files (inside the project folder) |
+| `--sweep A` | DOF letter(s) to sweep: `A`, `AB`, `ABC` … (default `A`) |
+| `--hold B=0:12` | hold DOF B at each of these steps (repeatable). A DOF that is neither swept nor held stays at the config's saved slider position |
+| `--param gap=6,8,10` | run once per value (repeatable → every combination). Values may be expressions, e.g. `--param "pitch=2*gap"` |
+| `--out DIR` | output folder (default `exports/`) |
+| `--parallel N`, `--timeout S`, `--port P` | sweeps at a time (4), seconds per sweep (60), server port (a free one) |
+| `--dry-run` | print the jobs and checks only |
+
+Value lists: `6,8,10`, or an inclusive range `0:12`, or with a step `0:12:3` / `1.5:3:0.5`.
+
+A parameter that a DOF slider drives (a *parameter DOF*) can't be overridden — vary it with
+`--hold` on that DOF, or sweep that DOF.
 
 Progress is printed as each file is saved:
 
 ```
-[1/54] sweep A | magnet_sim_config_2magnet_6sensor.json | stepB=0 ... saved → magnet_sim_config_2magnet_6sensor_dofA_Bstep0.csv
-[2/54] sweep A | magnet_sim_config_2magnet_6sensor.json | stepB=1 ... saved → magnet_sim_config_2magnet_6sensor_dofA_Bstep1.csv
+Starting server.py on port 59757 ...
+[1/39] sweep A | my_design.json | B=0 | gap=6 ... saved -> my_design_dofA_Bstep0_gap6.csv
 ...
-Done. 54 files in exports/
+Done in 12 s: 39/39 CSV file(s) in .../exports  (index: manifest.csv)
 ```
 
-### Output filename format
+### Output files
 
 ```
-exports/<config_stem>_dof<swept>_<fixed>step<N>.csv
+exports/<config_stem>_dof<swept>[_<held>step<N> …][_<param><value> …].csv
 ```
 
-Examples:
+- `my_design_dofA_Bstep3.csv` — DOF A swept, B held at step 3 (same names as before when no
+  parameters vary, so existing spreadsheets keep working)
+- `my_design_dofB_Astep20_gap8_pitch14.csv` — DOF B swept, A at step 20, `gap = 8`, `pitch = 14`
 
-- `exports/magnet_sim_config_2magnet_6sensor_dofA_Bstep3.csv` — DOF A swept, B held at step 3
-- `exports/magnet_sim_config_2magnet_6sensor_fw_dofB_Astep20.csv` — DOF B swept, A held at step 20
+`exports/manifest.csv` lists every file with its config, swept DOF, held steps and parameter
+values (one row per file; rows from earlier runs are kept), handy for loading a whole batch into a
+spreadsheet or script.
 
 Each CSV has the same columns as a manual export: `step_index`, `phys_value`, `sensor_0_mT`, `sensor_1_mT`, …
 
@@ -523,7 +611,7 @@ Each CSV has the same columns as a manual export: `step_index`, `phys_value`, `s
 
 ## Backend tests
 
-`test_backend.py` verifies that `server.build_sources` correctly maps each shape and polarization
+`test_backend.py` verifies that `build_sources` (in `field_core.py`, re-exported by `server.py`) correctly maps each shape and polarization
 to the right Magpylib sources by checking analytic properties — not by comparing to an independent
 reference implementation (Magpylib *is* the runtime, so any such comparison would be circular).
 

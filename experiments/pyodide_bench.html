@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pyodide field backend — prototype &amp; benchmark</title>
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; background: #0d0d14; color: #ddd; margin: 2rem; }
+  h1 { font-size: 1.2rem; }
+  table { border-collapse: collapse; margin-top: 1rem; }
+  th, td { border-bottom: 1px solid #333; padding: 0.3rem 0.8rem; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  #log { white-space: pre-wrap; font: 12px ui-monospace, monospace; color: #9ab; }
+  .ok { color: #7d7; } .bad { color: #f77; }
+</style>
+</head>
+<body>
+<h1>Pyodide field backend — prototype &amp; benchmark</h1>
+<p>Runs <code>field_core.py</code> (the physics shared by <code>server.py</code> and the web version) inside the browser (Pyodide / WebAssembly)
+on the scenarios from <code>bench_native.py</code>, and compares against native CPython and the HTTP backend.
+Run <code>python experiments/bench_native.py</code> first. Options: <code>?v=0.29.3</code> (Pyodide), <code>&amp;magpylib=5.2.3</code>, <code>&amp;stub=1</code> (try without matplotlib/plotly — currently fails, see notes in field_worker.js).</p>
+<div id="log"></div>
+<table id="tbl" hidden>
+  <thead><tr><th>scenario</th><th>native ms</th><th>HTTP /api/field ms</th><th>Pyodide ms</th>
+             <th>Pyodide / native</th><th>max |Δ| mT</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<script>
+const REPS = 5;
+const V = new URLSearchParams(location.search).get('v') || '0.29.3';
+const MAGPY = new URLSearchParams(location.search).get('magpylib') || '5.2.3';   // same as native
+const logEl = document.getElementById('log');
+const t0 = performance.now();
+const log = m => { logEl.textContent += `[${((performance.now() - t0) / 1000).toFixed(2)} s] ${m}\n`; };
+const median = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+window.__bench = { done: false };
+
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.append(s); });
+}
+
+function downloadedMB() {
+  // Bytes fetched from the CDN / PyPI so far (needs Timing-Allow-Origin; 0 if the server hides it).
+  const tot = performance.getEntriesByType('resource')
+    .filter(e => !e.name.startsWith(location.origin))
+    .reduce((s, e) => s + (e.encodedBodySize || e.transferSize || 0), 0);
+  return (tot / 1048576).toFixed(1);
+}
+
+async function main() {
+  const [payloads, native, coreSrc] = await Promise.all([
+    fetch('bench_payloads.json').then(r => r.json()),
+    fetch('bench_native.json').then(r => r.json()),
+    fetch('../field_core.py').then(r => r.text()),
+  ]);
+
+  log(`loading Pyodide v${V} …`);
+  await loadScript(`https://cdn.jsdelivr.net/pyodide/v${V}/full/pyodide.js`);
+  const py = await loadPyodide();
+  const tCore = performance.now();
+  log(`Pyodide core ready (${py.runPython('import sys; sys.version.split()[0]')}) — ${downloadedMB()} MB so far`);
+
+  await py.loadPackage(['numpy', 'scipy', 'micropip']);
+  log(`numpy + scipy loaded — ${downloadedMB()} MB so far`);
+
+  // Magpylib declares matplotlib + plotly as dependencies, but only its display code uses them.
+  // Install it alone and see whether the import works without them.
+  // Unpack the wheel straight into site-packages: no dependency resolution at all, so the
+  // declared scipy floor (>=1.17 since magpylib 5.2.2; Pyodide ships 1.14) is not enforced and
+  // we find out whether it is really needed.
+  const micropip = py.pyimport('micropip');
+  const meta = await fetch(`https://pypi.org/pypi/magpylib/${MAGPY}/json`).then(r => r.json());
+  const whl = meta.urls.find(u => u.filename.endsWith('.whl')).url;
+  const scipyReq = (meta.info.requires_dist || []).find(r => r.startsWith('scipy')) || '?';
+  py.unpackArchive(await fetch(whl).then(r => r.arrayBuffer()), 'wheel');
+  log(`magpylib ${MAGPY} wheel unpacked (declares ${scipyReq}; Pyodide has scipy ${py.runPython('import scipy; scipy.__version__')})`);
+  let extra = 'none';
+  if (new URLSearchParams(location.search).get('stub') === '1') {
+    // matplotlib / plotly are only used by magpylib's display code: satisfy the imports with
+    // empty placeholder modules instead of downloading ~10 MB.
+    extra = 'stubbed (placeholders)';
+    py.runPython(`
+import sys, types, importlib.abc, importlib.machinery
+class _Stub(types.ModuleType):
+    __path__ = []
+    def __getattr__(self, name):
+        if name.startswith('__'): raise AttributeError(name)
+        return _Stub(self.__name__ + '.' + name)
+    def __call__(self, *a, **k): return _Stub(self.__name__ + '()')
+class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    ROOTS = ('matplotlib', 'plotly', 'mpl_toolkits')
+    def find_spec(self, name, path, target=None):
+        if name.split('.')[0] in self.ROOTS:
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+    def create_module(self, spec): return _Stub(spec.name)
+    def exec_module(self, module): pass
+sys.meta_path.insert(0, _Finder())
+`);
+  }
+  try {
+    py.runPython('import magpylib');
+  } catch (e) {
+    log('import magpylib without deps failed: ' + String(e).split('\n').filter(Boolean).slice(-1)[0]);
+    extra = 'matplotlib + plotly';
+    await py.loadPackage(['matplotlib']);
+    await micropip.install('plotly');
+    py.runPython('import magpylib');
+  }
+  log(`magpylib ${py.runPython('import magpylib; magpylib.__version__')} imported (extra deps needed: ${extra}) — ${downloadedMB()} MB total`);
+
+  // The real physics module, unchanged (the same file server.py and field_worker.js use).
+  py.FS.writeFile('field_core.py', coreSrc);
+  py.runPython(`
+import json
+import field_core
+def run_json(s):
+    return json.dumps(field_core.compute_request(json.loads(s)))
+`);
+  const runJson = py.globals.get('run_json');
+  const ready = (performance.now() - t0) / 1000;
+  log(`field_core.compute_request ready in Pyodide — startup ${ready.toFixed(1)} s (core ${((tCore - t0) / 1000).toFixed(1)} s)`);
+
+  const tbody = document.querySelector('#tbl tbody');
+  document.getElementById('tbl').hidden = false;
+  const rows = [];
+  for (let k = 0; k < payloads.length; k++) {
+    const sc = payloads[k], ref = native[k];
+    const body = JSON.stringify(sc.body);
+
+    // HTTP backend (includes JSON + loopback round-trip)
+    let http = NaN;
+    try {
+      const ht = [];
+      for (let r = 0; r < REPS; r++) {
+        const t = performance.now();
+        const res = await fetch('/api/field', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+        await res.json(); ht.push(performance.now() - t);
+      }
+      http = median(ht);
+    } catch { /* no backend */ }
+
+    // Pyodide (includes the JSON in/out conversion, like a Web Worker message would)
+    let out = JSON.parse(runJson(body));       // warm-up
+    const pt = [];
+    for (let r = 0; r < REPS; r++) {
+      const t = performance.now();
+      out = JSON.parse(runJson(body));
+      pt.push(performance.now() - t);
+      await new Promise(r => setTimeout(r, 0));
+    }
+    const pyMs = median(pt);
+    let maxDiff = 0;
+    out.forEach((row, si) => row.forEach((v, i) => { maxDiff = Math.max(maxDiff, Math.abs(v - ref.results[si][i])); }));
+
+    const row = { name: sc.name, native: ref.ms, http, pyodide: pyMs, ratio: pyMs / ref.ms, maxDiff };
+    rows.push(row);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${row.name}</td><td>${row.native.toFixed(1)}</td><td>${isNaN(http) ? '—' : http.toFixed(1)}</td>
+      <td>${pyMs.toFixed(1)}</td><td>${row.ratio.toFixed(1)}×</td>
+      <td class="${maxDiff < 1e-6 ? 'ok' : 'bad'}">${maxDiff.toExponential(1)}</td>`;
+    tbody.append(tr);
+    log(`${sc.name}: ${pyMs.toFixed(1)} ms`);
+  }
+  window.__bench = { done: true, version: V, magpylib: MAGPY, startupS: ready, downloadedMB: downloadedMB(), extraDeps: extra, rows };
+  log('done');
+}
+main().catch(e => { log('ERROR: ' + e); window.__bench = { done: true, error: String(e) }; });
+</script>
+</body>
+</html>

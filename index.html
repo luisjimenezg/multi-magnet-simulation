@@ -195,6 +195,36 @@
     }
     .zoom-head span { flex: 1; font-size: 0.8rem; color: var(--pico-muted-color); }
     .zoom-head button { margin: 0; padding: 0.1rem 0.55rem; font-size: 1rem; line-height: 1.2; }
+
+    /* Engine indicator + privacy line under the sidebar toolbar (both open the About dialog). */
+    .sidebar-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      font-size: 0.72rem;
+      flex-shrink: 0;
+    }
+    .sidebar-meta button {
+      all: unset;
+      cursor: pointer;
+      color: var(--pico-muted-color);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sidebar-meta button:hover, .sidebar-meta button:focus-visible { color: var(--pico-color); text-decoration: underline; }
+    #engine-badge[data-state="loading"]  { color: #d9b44a; }
+    #engine-badge[data-state="failed"]   { color: #e66; }
+    #privacy-link { color: #6c6; }
+
+    #about-dialog { max-width: 40rem; }
+    #about-dialog article { margin: 0; padding: 1.2rem 1.4rem; font-size: 0.85rem; }
+    #about-dialog h2 { font-size: 1.1rem; margin-bottom: 0.6rem; }
+    #about-dialog h3 { font-size: 0.95rem; margin: 1rem 0 0.3rem; }
+    #about-dialog p, #about-dialog ul { margin-bottom: 0.5rem; }
+    #about-dialog footer { margin: 1rem 0 0; padding: 0.6rem 0 0; display: flex; gap: 0.5rem; justify-content: flex-end; }
+    #about-dialog footer > * { margin: 0; }
+    .about-close { float: right; margin: 0; padding: 0.1rem 0.55rem; }
     #zoom-plot { flex: 1; min-height: 0; }
 
     /* One-line toolbar: a long status is shortened with … (full text in its tooltip). */
@@ -566,6 +596,42 @@
     </div><!-- /#main -->
 
   </div><!-- /#app -->
+
+  <!-- About / privacy / local version. Opened from the sidebar's engine and privacy lines. -->
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <article>
+      <button type="button" class="outline secondary about-close" data-close-about title="Close (Esc)">✕</button>
+      <h2 id="about-title">Multi-Magnet Simulation</h2>
+
+      <h3>🔒 Your designs stay on your computer</h3>
+      <p>Every calculation runs on this computer — in your browser (web version) or in the Python
+         program you started (local version). Configurations, results and exports are <strong>never
+         uploaded</strong>: <em>Load</em> reads the file locally, <em>Store</em> and <em>Export CSV</em>
+         save to your disk.</p>
+      <p>The page has no analytics, cookies or tracking, and its security policy only allows it to
+         connect to its own site and to the CDN that serves the open-source libraries it uses. You can
+         check this in your browser's developer tools (Network tab) or in the source code.</p>
+      <p>As with any website, the host and that CDN see your IP address and which files are downloaded —
+         never the design you are working on.</p>
+
+      <h3>Calculation engine</h3>
+      <p id="about-engine"></p>
+
+      <h3>Local version</h3>
+      <p>Runs the same app with native Python: faster sweeps, and nothing to load from a website for the
+         calculation. Needs Python 3.11+. Unzip, then double-click <code>start_server.bat</code>
+         (Windows) or run <code>sh start_server.sh</code> (macOS / Linux); the first start installs
+         what it needs.</p>
+
+      <p>Open source under the MIT license · <a href="THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">third-party notices</a>.
+         Field physics by <a href="https://magpylib.readthedocs.io/" target="_blank" rel="noopener noreferrer">Magpylib</a>.</p>
+
+      <footer>
+        <a id="about-source" role="button" class="outline secondary" target="_blank" rel="noopener noreferrer">Source code</a>
+        <a id="about-download" role="button" target="_blank" rel="noopener noreferrer">Download local version</a>
+      </footer>
+    </article>
+  </dialog>
 
   <script type="module">
     import * as THREE from 'three';
@@ -1140,6 +1206,161 @@
 
 
     // ================================================================
+    // SECTION: Calculation engine (local server or in-browser)
+    // ================================================================
+    // The same physics (field_core.py) runs in one of two places:
+    //   'server'  — the local server.py (native Python, fastest). Chosen when GET api/health answers
+    //               with its JSON. A static host may answer unknown paths with an HTML page, so the
+    //               body is checked, not just the status.
+    //   'browser' — field_worker.js runs field_core.py in Pyodide (WebAssembly) in a Web Worker. Used
+    //               by the published web version; nothing leaves the user's computer either way.
+    // URL override: ?engine=browser | ?engine=server (also in the #hash).
+
+    const REPO_URL = 'https://github.com/luisjimenezg/multi-magnet-simulation';
+
+    function urlParams() {
+      // Query string plus the #hash. Prefer the hash for anything private: browsers never send it
+      // to the server (the query string ends up in the host's request logs).
+      const p = new URLSearchParams(window.location.search);
+      for (const [k, v] of new URLSearchParams(window.location.hash.replace(/^#/, ''))) p.append(k, v);
+      return p;
+    }
+
+    const engine = { kind: null, state: 'detecting', detail: '', worker: null, pending: new Map(), nextId: 1 };
+
+    function setEngine(kind, st, detail = '') {
+      engine.kind = kind; engine.state = st; engine.detail = detail;
+      const b = document.getElementById('engine-badge');
+      if (b) b.outerHTML = engineBadgeHTML();
+      updateAboutEngine();
+    }
+
+    function engineText() {
+      const { kind, state: st, detail } = engine;
+      if (st === 'detecting') return ['⚙ Calculation engine: detecting…', ''];
+      if (kind === 'server') {
+        return st === 'failed'
+          ? ['⚠ Local server not found', 'Start server.py, or open without ?engine=server to use the in-browser engine.']
+          : ['⚙ Engine: local Python (server.py)', detail];
+      }
+      if (st === 'loading') return [`⚙ In-browser engine: loading ${detail}…`, 'First load takes a few seconds; later visits use the browser cache.'];
+      if (st === 'failed')  return ['⚠ In-browser engine failed to load', detail];
+      return ['⚙ Engine: in your browser', detail];
+    }
+
+    function engineBadgeHTML() {
+      const [text, tip] = engineText();
+      return `<button type="button" id="engine-badge" data-open-about data-state="${engine.state}"
+                      title="${escAttr(tip || text)}">${escHtml(text)}</button>`;
+    }
+
+    function updateAboutEngine() {
+      const el = document.getElementById('about-engine');
+      if (!el) return;
+      const [text, tip] = engineText();
+      const what = engine.kind === 'server'
+        ? 'Sweeps are computed by the local server.py on this computer.'
+        : 'Sweeps are computed inside this browser tab (Python compiled to WebAssembly), on this computer.';
+      el.textContent = `${text.replace(/^[⚙⚠]\s*/, '')}${tip ? ` — ${tip}` : ''}. ${engine.state === 'detecting' ? '' : what}`;
+    }
+
+    let engineDetected;   // resolves once engine.kind is known (the browser engine may still be loading)
+
+    function detectEngine() {
+      engineDetected = (async () => {
+        const forced = urlParams().get('engine');
+        // server.py only listens on 127.0.0.1, so only a page served from this computer can have
+        // one; on the published site the probe would just be a 404 in the console.
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+        if (forced === 'server' || (forced !== 'browser' && local && window.location.protocol.startsWith('http'))) {
+          try {
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), 1500);
+            const r = await fetch('api/health', { signal: ctl.signal, cache: 'no-store' });
+            clearTimeout(timer);
+            const j = r.ok ? await r.json().catch(() => null) : null;
+            if (j && j.ok === true) { setEngine('server', 'ready', `magpylib ${j.magpylib}`); return; }
+          } catch { /* no server */ }
+        }
+        if (forced === 'server') { setEngine('server', 'failed'); return; }
+        startBrowserEngine();
+      })();
+      return engineDetected;
+    }
+
+    function failPending(msg) {
+      for (const p of engine.pending.values()) p.reject(new Error(msg));
+      engine.pending.clear();
+    }
+
+    function startBrowserEngine() {
+      setEngine('browser', 'loading', 'Python runtime');
+      if (window.location.protocol === 'file:') {
+        setEngine('browser', 'failed', 'pages opened as a file cannot start it — use start_server.bat / start_server.sh, or the web version');
+        return;
+      }
+      let w;
+      try { w = new Worker('field_worker.js'); }
+      catch (e) { setEngine('browser', 'failed', String(e.message || e)); return; }
+      engine.worker = w;
+      w.onmessage = ({ data }) => {
+        if (data.type === 'status') {
+          setEngine('browser', data.state, data.detail);
+          if (data.state === 'failed') failPending(`in-browser engine failed to load: ${data.detail}`);
+          return;
+        }
+        const p = engine.pending.get(data.id);
+        if (!p) return;
+        engine.pending.delete(data.id);
+        if (data.error === undefined) { p.resolve(data.results); return; }
+        const err = new Error(data.error);
+        err.fromBackend = !!data.fromEngine;     // a geometry error, not an unavailable engine
+        p.reject(err);
+      };
+      w.onerror = e => {
+        e.preventDefault();
+        setEngine('browser', 'failed', e.message || 'could not start the worker');
+        failPending(`in-browser engine failed: ${e.message || 'worker error'}`);
+      };
+    }
+
+    async function fieldRequest(body) {
+      // results[sensor][step] (mT) for one /api/field-shaped request, from whichever engine is active.
+      // Errors with err.fromBackend = true are about the input (e.g. an invalid magnet dimension).
+      await engineDetected;
+      if (engine.kind === 'server') {
+        if (engine.state === 'failed') throw new Error('no local server');
+        const resp = await fetch('api/field', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!resp.ok) {
+          // The backend IS reachable here — surface its message (e.g. an invalid magnet
+          // dimension) instead of the generic "engine unavailable" hint.
+          let msg = `api/field returned ${resp.status}`;
+          try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch { /* non-JSON */ }
+          const err = new Error(msg);
+          err.fromBackend = true;
+          throw err;
+        }
+        return (await resp.json()).results;
+      }
+      if (engine.state === 'failed') throw new Error(engine.detail);
+      return new Promise((resolve, reject) => {
+        const id = engine.nextId++;
+        engine.pending.set(id, { resolve, reject });
+        engine.worker.postMessage({ id, body });
+      });
+    }
+
+    function engineUnavailableMessage() {
+      if (engine.kind === 'server') return 'Local server not reachable — restart server.py, or reload the page to use the in-browser engine.';
+      return `In-browser engine unavailable: ${engine.detail || 'failed to load'}`;
+    }
+
+
+    // ================================================================
     // SECTION: Simulation engine
     // ================================================================
 
@@ -1236,22 +1457,7 @@
         paramScopes = new Array(n).fill(base.params);
       }
 
-      const resp = await fetch('/api/field', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      if (!resp.ok) {
-        // The backend IS reachable here — surface its message (e.g. an invalid magnet
-        // dimension) instead of the generic "backend required" hint.
-        let msg = `/api/field returned ${resp.status}`;
-        try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch { /* non-JSON */ }
-        const err = new Error(msg);
-        err.fromBackend = true;
-        throw err;
-      }
-      const data = await resp.json();
-      const results = data.results.map(arr => Float64Array.from(arr));
+      const results = (await fieldRequest(body)).map(arr => Float64Array.from(arr));
       return { n, xs, results, paramScopes };
     }
 
@@ -1741,6 +1947,11 @@
             <button type="button" id="store-config" class="outline">Store</button>
           </div>
         </div>
+        <div class="sidebar-meta">
+          ${engineBadgeHTML()}
+          <button type="button" id="privacy-link" data-open-about
+                  title="Nothing you design or simulate is uploaded — click for details">🔒 Your designs stay on your computer</button>
+        </div>
         ${buildParamsSection()}
         ${buildFixturesSection()}
         ${buildDOFsSection()}
@@ -1813,6 +2024,7 @@
       }
 
       document.getElementById('load-config').addEventListener('click', loadConfig);
+      sidebar.querySelectorAll('[data-open-about]').forEach(b => b.addEventListener('click', openAbout));
       document.getElementById('store-config').addEventListener('click', storeConfig);
 
       document.getElementById('add-param').addEventListener('click', () => {
@@ -2961,6 +3173,21 @@
     // SECTION: Bootstrap / init
     // ================================================================
 
+    detectEngine();          // in parallel with the rest of startup; sweeps await it
+
+    function openAbout() {
+      updateAboutEngine();
+      document.getElementById('about-source').href = REPO_URL;
+      document.getElementById('about-download').href = `${REPO_URL}/releases/latest`;
+      document.getElementById('about-dialog').showModal();
+    }
+    {
+      const dlg = document.getElementById('about-dialog');
+      dlg.addEventListener('click', e => {
+        if (e.target === dlg || e.target.closest('[data-close-about]')) dlg.close();   // backdrop or ✕
+      });
+    }
+
     renderSidebar();
     initThreeScene();
     renderDynamicControls();
@@ -3054,15 +3281,17 @@
       btn.setAttribute('aria-busy', 'true');
       btn.disabled = true;
       const gen = configGeneration;
+      if (engine.kind === 'browser' && engine.state === 'loading') {
+        document.getElementById(`status-${dofIndex}`).textContent =
+          'Loading the calculation engine (first time takes a few seconds)…';
+      }
       executeSweep(dofIndex, fixedSteps)
         .catch(err => {
           console.error(err);
           if (gen !== configGeneration) return;            // config changed meanwhile; ignore
           const st = document.getElementById(`status-${dofIndex}`);
           if (!st) return;
-          st.textContent = err.fromBackend
-            ? `Backend error: ${err.message}`
-            : 'Field computation requires the backend — run `python server.py`.';
+          st.textContent = err.fromBackend ? `Calculation error: ${err.message}` : engineUnavailableMessage();
         })
         .finally(() => {
           btn.removeAttribute('aria-busy');
@@ -3154,7 +3383,7 @@
     updateSimControls();     // set the initial enabled state for the loaded config
 
     async function handleURLParams() {
-      const params     = new URLSearchParams(window.location.search);
+      const params     = urlParams();   // query string and #hash
       const configFile = params.get('config');
       if (configFile) {
         if (window.location.protocol === 'file:') {
@@ -3197,15 +3426,18 @@
       refreshResolved();     // parameter DOF sliders change the geometry, not just poses
 
       const simulate = params.get('simulate') || '';
-      try {
-        for (const ch of simulate) {
-          const i = letterToIndex(ch);
-          if (i >= 0 && i < state.dofs.length && !sweepBlockReason(i)) {
-            await executeSweep(i, currentSteps());
-          }
+      // Each sweep runs on its own; a skipped or failed one says why in the console (automate_export.py
+      // reports these messages for a job that produced no CSV).
+      for (const ch of simulate) {
+        const i = letterToIndex(ch);
+        if (i < 0 || i >= state.dofs.length) { console.warn(`[URL params] sweep ${ch} not run: the config has no DOF ${ch}`); continue; }
+        const reason = sweepBlockReason(i);
+        if (reason) { console.warn(`[URL params] sweep ${ch} not run: ${reason}`); continue; }
+        try {
+          await executeSweep(i, currentSteps());
+        } catch (e) {
+          console.error(`[URL params] sweep ${ch} failed: ${e.fromBackend ? e.message : engineUnavailableMessage()}`);
         }
-      } catch (e) {
-        console.error('[URL params] sweep failed (is the backend running?)', e);
       }
 
       const exportParam = params.get('export') || '';

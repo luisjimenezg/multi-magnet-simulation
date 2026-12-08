@@ -1,8 +1,6 @@
-# Backend field-computation server
+# Local version: the server and the field physics (installed automatically by
+# start_server.bat / start_server.sh on first start)
 flask
-magpylib
+magpylib>=5.2,<7   # 5.2.3 (web engine) and 6.3 verified identical; re-test before allowing 7
 numpy
 scipy
-
-# Only needed for batch CSV automation (automate_export.py)
-playwright

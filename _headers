@@ -1,0 +1,12 @@
+# HTTP headers for every page of the published site (Cloudflare Pages reads this file).
+# server.py applies the same headers locally, so the policy is exercised during development too.
+#
+# The Content-Security-Policy is what backs the app's "your designs stay on your computer"
+# statement: the browser refuses any connection except to this site and to jsDelivr (the CDN that
+# serves Three.js, Plotly, Pico CSS and the Pyodide runtime). 'wasm-unsafe-eval' lets Pyodide
+# compile its WebAssembly; 'unsafe-inline' covers the app's inline <script>/<style> blocks.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
