@@ -1,0 +1,4 @@
+# Line endings for the launchers, whatever the checkout platform or the GitHub zip download:
+# cmd.exe can mis-handle goto/labels in LF-only batch files; sh needs LF.
+*.bat text eol=crlf
+*.sh  text eol=lf
