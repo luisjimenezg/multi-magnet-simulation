@@ -15,6 +15,7 @@ checking analytic properties that hold regardless of which library computes the 
   8  poleSplit count     2*polePairs sources without split, 4*polePairs with split
   9  poleSplit offsets   top/bottom half-sources positioned at +/-h/4 along local Z
   10 poleSplit far-field far-field is suppressed vs non-split (quadrupole, not dipole)
+  11 /api/field       per-step frames == single requests; bad geometry -> 400
 
 No HTTP server required.
 Usage:
@@ -205,6 +206,27 @@ _check("non-split B(50)/B(100) ~ 8  (dipole 1/r^3)",
 _check("poleSplit B(50)/B(100) > 12  (faster than dipole, quadrupole ~16)",
        ratio_sp > 12,
        f"ratio={ratio_sp:.2f}")
+
+# ── 11. /api/field request forms ─────────────────────────────────────────────
+# A parameter sweep sends one independent frame per step. Frames must give exactly the same
+# numbers as the equivalent single-geometry requests, concatenated along the step axis, and
+# invalid geometry must come back as a 400 with a message (not an HTML 500).
+print("\n11. /api/field -- per-step frames and input errors")
+from server import app as _app
+_client = _app.test_client()
+_sens = [{"position": [0, 0, 5], "axis": [0, 0, 1]}, {"position": [2, 0, 5], "axis": [1, 0, 0]}]
+def _req(diam):
+    return {"nSteps": 1, "sensors": _sens,
+            "magnets": [dict(_mag("cylinder", "axial", {"diameter": diam, "height": 3}), **_IDENTITY)]}
+_single = [_client.post("/api/field", json=_req(d)).get_json()["results"] for d in (4, 6, 8)]
+_framed = _client.post("/api/field", json={"frames": [_req(d) for d in (4, 6, 8)]}).get_json()["results"]
+_expect = [[_single[k][si][0] for k in range(3)] for si in range(2)]
+_check("frames == concatenated single requests", np.allclose(_framed, _expect),
+       f"framed={_framed}")
+_check("frames: larger magnet gives larger on-axis field", _framed[0][0] < _framed[0][1] < _framed[0][2])
+_bad = _client.post("/api/field", json={"frames": [_req(4), _req(0)]})
+_check("invalid frame -> 400 naming the step", _bad.status_code == 400
+       and _bad.get_json()["error"].startswith("step 1:"), f"{_bad.status_code} {_bad.get_json()}")
 
 # ── summary ───────────────────────────────────────────────────────────────────
 n_pass = sum(1 for _, ok in _results if ok)

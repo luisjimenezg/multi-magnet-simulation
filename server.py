@@ -22,7 +22,10 @@ Run:
     # open http://localhost:8000/index.html
 """
 
+import argparse
 import math
+import socket
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -161,35 +164,31 @@ def _short_error(e):
     return msg.split("; instead received")[0]
 
 
-@app.post("/api/field")
-def field():
-    data = request.get_json(force=True)
+def compute_field(data):
+    """Field of one posed-magnet set over an n-step pose path -> results[sensor][step] (mT).
+
+    Raises ValueError with a readable message for invalid input (e.g. Magpylib rejecting a
+    zero/negative dimension or a ring with inner >= outer diameter).
+    """
     magnets = data.get("magnets", [])
     sensors = data.get("sensors", [])
     n = int(data.get("nSteps") or (len(magnets[0]["position"]) if magnets else 1))
 
     if not magnets or not sensors:
-        return jsonify({"results": [[0.0] * n for _ in sensors]})
+        return [[0.0] * n for _ in sensors]
 
-    # Bad geometry (zero/negative size, ring inner >= outer, ...) is rejected by Magpylib with
-    # MagpylibBadUserInput. Report it as a 400 with a readable message — the client shows it —
-    # rather than an HTML 500, which the client can't tell apart from "backend not running".
-    try:
-        all_srcs = []
-        for i, m in enumerate(magnets):
-            try:
-                all_srcs.extend(build_sources(m))
-            except Exception as e:
-                raise ValueError(f"magnet {i} ({m.get('shape', 'cylinder')}): {_short_error(e)}") from e
+    all_srcs = []
+    for i, m in enumerate(magnets):
+        try:
+            all_srcs.extend(build_sources(m))
+        except Exception as e:
+            raise ValueError(f"magnet {i} ({m.get('shape', 'cylinder')}): {_short_error(e)}") from e
 
-        coll = magpy.Collection(*all_srcs)
-        obs = np.asarray([s["position"] for s in sensors], dtype=float)  # (K, 3)
+    coll = magpy.Collection(*all_srcs)
+    obs = np.asarray([s["position"] for s in sensors], dtype=float)  # (K, 3)
 
-        # One source group + path length n + K observers -> field shape (n, K, 3).
-        B = np.reshape(coll.getB(obs), (n, len(sensors), 3))
-    except Exception as e:
-        app.logger.warning("bad /api/field request: %s", e)
-        return jsonify({"error": _short_error(e)}), 400
+    # One source group + path length n + K observers -> field shape (n, K, 3).
+    B = np.reshape(coll.getB(obs), (n, len(sensors), 3))
 
     results = []
     for si, s in enumerate(sensors):
@@ -200,8 +199,43 @@ def field():
             continue
         proj = B[:, si, :] @ (ax / norm)  # (n,)
         results.append(proj.tolist())
+    return results
 
-    return jsonify({"results": results})
+
+@app.post("/api/field")
+def field():
+    """Two request forms:
+
+    - ``{nSteps, magnets, sensors}``: one geometry, magnets follow a pose path (motion sweeps).
+    - ``{frames: [{nSteps: 1, magnets, sensors}, ...]}``: an independent geometry per step,
+      used by parameter sweeps, where sizes, Br or sensor positions change from step to step.
+      Results are concatenated along the step axis.
+
+    Invalid input returns 400 ``{error}`` rather than an HTML 500, so the client can tell
+    "bad geometry" apart from "backend not running".
+    """
+    data = request.get_json(force=True)
+    try:
+        frames = data.get("frames")
+        if frames is None:
+            return jsonify({"results": compute_field(data)})
+
+        per_frame = []
+        for k, fr in enumerate(frames):
+            try:
+                per_frame.append(compute_field(fr))
+            except Exception as e:
+                raise ValueError(f"step {k}: {_short_error(e)}") from e
+        if not per_frame:
+            return jsonify({"results": []})
+        n_sensors = len(per_frame[0])
+        if any(len(r) != n_sensors for r in per_frame):
+            raise ValueError("all frames must have the same number of sensors")
+        results = [[v for r in per_frame for v in r[si]] for si in range(n_sensors)]
+        return jsonify({"results": results})
+    except Exception as e:
+        app.logger.warning("bad /api/field request: %s", e)
+        return jsonify({"error": _short_error(e)}), 400
 
 
 @app.get("/api/health")
@@ -219,6 +253,25 @@ def static_files(filename):
     return send_from_directory(ROOT, filename)
 
 
+def _port_in_use(port):
+    """True if something already accepts connections on 127.0.0.1:port.
+
+    Needed on Windows: Werkzeug binds with SO_REUSEADDR, which there lets a SECOND server bind
+    the same port silently. Requests then keep going to the first (possibly outdated) copy,
+    so new backend features appear not to work.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 if __name__ == "__main__":
-    print(f"Magpylib {getattr(magpy, '__version__', '?')} — serving on http://localhost:{PORT}")
-    app.run(host="127.0.0.1", port=PORT, debug=False)
+    parser = argparse.ArgumentParser(description="Magnet Sim backend")
+    parser.add_argument("--port", type=int, default=PORT, help=f"port to serve on (default {PORT})")
+    port = parser.parse_args().port
+    if _port_in_use(port):
+        print(f"Port {port} is already in use - another server (maybe an older copy of server.py)\n"
+              f"is running. Stop it first, or start this one with --port <other port>.")
+        sys.exit(1)
+    print(f"Magpylib {getattr(magpy, '__version__', '?')} — serving on http://localhost:{port}")
+    app.run(host="127.0.0.1", port=port, debug=False)

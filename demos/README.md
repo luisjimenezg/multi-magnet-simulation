@@ -18,18 +18,35 @@ mT; magnets are Br = 1320 mT (≈ N42).
 http://localhost:8000/index.html?config=demos/demo1_differential_button.json
 ```
 
-**1 fixture · 2 magnets · 2 sensors · 1 DOF**
+**1 fixture · 2 magnets · 2 sensors · 2 DOFs · 2 parameters · 1 output**
 
-Two anti-parallel cylinder magnets sit under two sensors. The single translation DOF raises both
-magnets toward the sensors (0 → 4 mm).
+Two anti-parallel cylinder magnets sit under two sensors (named `left` and `right`). **DOF A**
+raises both magnets toward the sensors (0 → 4 mm).
 
-| Travel | Sensor 0 | Sensor 1 | Difference |
+| Travel | left (S0) | right (S1) | `diff` output |
 | --- | --- | --- | --- |
 | 0 mm | +25.98 mT | −25.98 mT | 51.96 mT |
 | 4 mm | +91.37 mT | −91.37 mT | 182.74 mT |
 
-The two readings are exactly antisymmetric, so taking their difference doubles the useful signal
-while any uniform stray field lands on both sensors with the same sign and cancels.
+The two readings are exactly antisymmetric, so their difference doubles the useful signal while any
+uniform stray field lands on both sensors with the same sign and cancels. The output
+`diff = left - right` plots that difference directly (dashed line) and exports it as `out_diff`.
+
+The geometry is written with **parameters**: `pitch` (magnet spacing, 14 mm) places both magnets
+and both sensors at `±pitch/2`, and `gap` (10 mm) sets the sensor height. Change either once in the
+Parameters section and everything that uses it follows.
+
+**DOF B is a parameter DOF**: its slider sets `gap` from 6 to 14 mm (it opens at 10). Simulate B
+answers a design question rather than a motion one: *how much signal do I lose with a larger gap?*
+
+| gap | left (S0) | `diff` |
+| --- | --- | --- |
+| 6 mm | +91.37 mT | 182.74 mT |
+| 10 mm | +25.98 mT | 51.96 mT |
+| 14 mm | +9.36 mT | 18.72 mT |
+
+(gap 6 with the button released is the same geometry as gap 10 with the button pressed 4 mm, which
+is why the two tables share 91.37.)
 
 ---
 
@@ -45,7 +62,12 @@ Two independently moving bodies: a diametric rotor turning about Z (**DOF A**, d
 only) and a plunger pressing along Z (**DOF B**, drives fixture 1 only). Sensors 0 and 1 are a
 co-located X/Y pair that resolve the rotor angle; sensor 2 sits above the plunger.
 
-Rotor sweep — `atan2(By, Bx)` tracks the shaft 1:1:
+The sensors are named `hx`, `hy` and `push`. The output `angle = atan2(hy, hx)` (unit °, right-hand
+plot axis, **unwrap** on) turns the X/Y pair back into the knob angle: it rises as a straight line
+over the full 0–360° sweep, offset by a constant 180° because the field on the axis of a diametric
+magnet points opposite to its magnetization.
+
+Rotor sweep:
 
 | Rotor angle | S0 (Bx) | S1 (By) | S2 (Bz) |
 | --- | --- | --- | --- |
@@ -96,7 +118,8 @@ chosen positions while a third is swept.
 
 ## Notes
 
-- Demos 2 and 3 open at a preset pose rather than at step 0, via the `sliderSteps` field.
+- Demos open at a preset pose (demo 1: gap 10 mm; demo 3: joystick centred), via the `sliderSteps` field.
+- Batch variants without editing the file: `?config=demos/demo1_differential_button.json&param.pitch=12&simulate=A&export=A`.
 - Sweeps require the backend; the 3D viewport and config editing work without it.
 - Hover any magnet or sensor in the viewport for a label — hovering a sensor also highlights its
   axis arrow, which helps when sensors overlap (as in demo 2).

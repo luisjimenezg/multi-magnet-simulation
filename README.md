@@ -23,6 +23,10 @@ python server.py
 On Windows you can instead double-click **`start_server.bat`**: it starts the server from the repo
 folder and opens the app in your default browser. Close its window to stop the server.
 
+`server.py` refuses to start if port 8000 is already taken (typically an older copy still running —
+on Windows a second server could otherwise bind the same port silently and requests would keep going
+to the old one). Stop the other copy, or use `python server.py --port 8010`.
+
 `server.py` serves the app **and** exposes `POST /api/field`. The 3D viewport, config editing, and
 loading/storing configs work without the backend, but **running a sweep (Simulate A/B) requires the
 server** — otherwise the plot area shows *"Field computation requires the backend — run `python
@@ -37,10 +41,10 @@ Three ready-to-load configs live in [`demos/`](demos/), each exercising a differ
 With the backend running, open:
 
 ```bash
-# 1 fixture, 2 anti-parallel magnets, 1 DOF — differential sensing / stray-field rejection
+# 2 anti-parallel magnets — differential sensing; parameters, a parameter (gap) sweep, a diff output
 http://localhost:8000/index.html?config=demos/demo1_differential_button.json
 
-# 2 fixtures, 2 DOFs — a rotary knob and a plunger moving independently
+# 2 fixtures, 2 DOFs — rotary knob + plunger; named sensors, an atan2 angle output
 http://localhost:8000/index.html?config=demos/demo2_rotary_push.json
 
 # 1 fixture, 3 DOFs — tilt-X, tilt-Y and push, showing cross-axis coupling
@@ -56,7 +60,7 @@ values. You can also load them with the sidebar **Load** button instead of the U
 
 The app has three main areas:
 
-- **Sidebar (left)** — collapsible sections for configuring the fixtures (each with its own magnets), DOFs, and sensors, plus Load/Store buttons.
+- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load/Store buttons.
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
 
@@ -71,6 +75,36 @@ Right-handed, **Z-up**. Units:
 - Angles: **degrees**
 
 The 3D viewport grid lies in the XY plane. The corner gizmo in the lower-left shows the live axis orientation.
+
+---
+
+## Parameters and expressions
+
+The **Parameters** section (top of the sidebar) defines named values — e.g. `outer_d = 6` — each
+with an optional description. **Every numeric field** in the sidebar accepts either a number or an
+expression that uses them:
+
+```
+outer_d/2 + 1        -pitch/2        gap + 0.5        sqrt(a^2 + b^2)
+```
+
+- Parameters can use each other, in any order (`gap = magnet_h/2 + 1`). Circular references are
+  reported as errors.
+- A field holding an expression is shown in **blue**; hover it to see the formula and its value
+  (`outer_d/2 + 1 = 4`). A field that can't be evaluated turns **red**, its tooltip gives the reason,
+  and the Simulate buttons are disabled with a message naming the field.
+- Below each parameter its current value is shown, and which DOF slider sets it, if any.
+- Operators `+ - * / ^` (also `**`), parentheses, constant `pi`; functions `sqrt abs sign min max
+  hypot round floor ceil exp ln log10`.
+- **Trig uses degrees**, like the rest of the app: `sin cos tan` take degrees, `asin acos atan
+  atan2(y, x)` return degrees.
+- `steps` and `polePairs` must evaluate to whole numbers.
+- Parameter names: letters, digits and `_`, not starting with a digit; not a function name, `pi`, or
+  `S0`, `S1`… (reserved for sensor values).
+- Arrow Up/Down still step a field that holds a plain number (Shift = ×10).
+
+Expressions are evaluated by a small built-in parser, not JavaScript `eval`, so a shared config file
+cannot run code. Store saves the formulas as typed.
 
 ---
 
@@ -159,14 +193,43 @@ Use **+ Add Magnet** inside a fixture card to add magnets to that fixture, and t
 
 Each sensor is a linear Hall effect sensor positioned in the **world frame** (absolute coordinates, independent of fixture motion). The sensor reads the component of the magnetic field along its sensitive axis.
 
-| Field                | Description                                       |
-| -------------------- | ------------------------------------------------- |
-| `position` (x, y, z) | Sensor location in the **world frame** (mm)       |
-| `axis` (x, y, z)     | Sensitive axis unit vector in the **world frame** |
+| Field                | Description                                                       |
+| -------------------- | ----------------------------------------------------------------- |
+| `name` (optional)    | Label for the plot legend, tooltip and CSV; usable in outputs     |
+| `position` (x, y, z) | Sensor location in the **world frame** (mm)                       |
+| `axis` (x, y, z)     | Sensitive axis unit vector in the **world frame**                 |
 
 The simulation output for each sensor is a single scalar value in mT: the dot product of the total field vector at that point with the sensor axis.
 
 Use **+ Add Sensor** in the sidebar to add sensors.
+
+A sensor **name** can be used in output formulas in place of `S<i>`, provided it is a valid
+identifier, unique, and not a parameter name; otherwise it stays a label only (the field is outlined
+in amber and its tooltip says why). Names make formulas robust to renumbering — and when a sensor is
+removed, `S<i>` references in outputs are renumbered automatically (references to the removed sensor
+become `S<i>_removed`, which shows as an error rather than silently reading another sensor).
+
+---
+
+## Outputs
+
+An **output** is a formula of the sensor readings, plotted and exported alongside them — for
+example a differential signal `S0 - S1`, a magnitude `hypot(hx, hy)` or an angle `atan2(hy, hx)`.
+
+| Field            | Description                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `name`           | Legend label and CSV column (`out_<name>`)                                          |
+| `expr`           | Formula: `S0`, `S1`… or sensor names (mT), parameters, and the functions above      |
+| `unit`           | Shown in the legend and on the right-hand axis                                      |
+| `yaxis`          | `left` = the mT axis shared with the sensors; `right` = a secondary axis           |
+| `unwrap`         | Removes ±360° jumps, so an `atan2` angle plots as one continuous line              |
+| `dofs`           | Which DOF sweeps show / export this output (indices; ticked as **Show in sweeps**) |
+
+Outputs are dashed lines. They are computed from the finished sweep, so editing a formula, a name,
+or the sweep selection redraws the plots **without** re-running the simulation. A step where the
+formula is undefined (e.g. `sqrt` of a negative) is left as a gap in the plot and empty in the CSV.
+A new output is shown in every current sweep, and a newly added DOF shows every existing output —
+untick the sweeps where a formula isn't meaningful (an angle readout in a push sweep, say).
 
 ---
 
@@ -186,7 +249,7 @@ fixtures stay put while that DOF is swept. A newly added fixture is checked for 
 by default, and a newly added DOF drives **all** existing fixtures by default. In a config file this
 is stored as a `fixtures` array of fixture indices on each DOF (e.g. `"fixtures": [0]`).
 
-Each DOF has four types:
+Each DOF has five types:
 
 | Type                | Description                                                               |
 | ------------------- | ------------------------------------------------------------------------- |
@@ -194,6 +257,19 @@ Each DOF has four types:
 | `rotation`          | Rotates the fixture around an axis in the **fixture frame**               |
 | `world-translation` | Translates the fixture along a direction vector in the **world frame**    |
 | `world-rotation`    | Rotates the fixture around an axis in the **world frame**                 |
+| `parameter`         | Sets a **parameter** (`param`) — see below                                |
+
+### Parameter DOFs
+
+A `parameter` DOF moves nothing directly: its slider sets the value of one parameter, and everything
+defined through that parameter follows — magnet sizes, Br, positions, even sensor positions. Sweeping
+it answers design questions such as *how does the signal change with the air gap or the magnet
+diameter?* Its `from`/`to`/`steps` give the parameter's range; direction and fixture fields are not
+used. While a DOF drives a parameter, the slider value replaces the parameter's own value (the
+Parameters section says *set by DOF B slider*). Two DOFs may not drive the same parameter.
+
+Every DOF's `from`, `to` and `steps` are evaluated with the parameters' **own** values, never with a
+value another slider is setting, so a slider's range doesn't move while you drag a different one.
 
 ### Common fields
 
@@ -222,7 +298,22 @@ Each DOF has four types:
 1. Set DOF A and B sliders to the desired **fixed** step for the DOF that will not be swept.
 2. Click **Simulate A** to sweep DOF A while holding B at its current slider position (or **Simulate B** to do the reverse).
 3. The chart shows one trace per sensor, with the physical DOF value (mm or °) on the X axis and field (mT) on the Y axis.
-4. Click **Export CSV** to download the results. The filename encodes which DOF was swept and the fixed step of the other, e.g. `dofA_sweep_Bstep5.csv`. Columns: `step_index`, `phys_value`, `sensor_0_mT`, `sensor_1_mT`, …
+4. Click **Export CSV** to download the results. Columns: `step_index`, `phys_value`, then one per
+   sensor — `sensor_0_mT`, or `sensor_0_<name>_mT` for a named sensor — then one per output shown in
+   that sweep (`out_<name>`). Configs without names or outputs produce exactly the old columns.
+
+**When you change something, plots are dimmed rather than cleared.** The last result stays visible
+but faded, with *outdated* in its title, and Export is disabled until you simulate again (the CSV
+would no longer match the config). Tick **persistence** in a plot's toolbar to keep earlier results
+behind new sweeps, like an oscilloscope's persistence: each new sweep is drawn on top and older ones
+fade further (the last 8 are kept). Dimmed traces keep their colours but have no legend entry and no
+hover values. Unticking it clears the history. A typical use: tick persistence, then change a
+parameter and re-simulate a few times to compare the variants in one plot.
+
+**To see a plot larger**, click **⤢** at the right of its toolbar. It opens over about 90 % of the
+window, with bigger text and Plotly's toolbar (box zoom, pan, reset axes, download as PNG). Close it
+with **✕**, **Esc**, or a click outside the frame. It follows the panel: a config change or a new
+sweep updates it as well. Zooming inside it does not affect the small panel.
 
 ---
 
@@ -240,6 +331,9 @@ Click **Store** to download the current configuration as `magnet_sim_config.json
 
 ```json
 {
+  "params": [
+    { "name": "gap", "value": 10, "description": "Magnet to sensor plane (mm)" }
+  ],
   "fixtures": [
     {
       "name": "Fixture 0",
@@ -268,7 +362,8 @@ Click **Store** to download the current configuration as `magnet_sim_config.json
   ],
   "sensors": [
     {
-      "position": { "x": 0, "y": 0, "z": 10 },
+      "name": "hz",
+      "position": { "x": 0, "y": 0, "z": "gap" },
       "axis": { "x": 0, "y": 0, "z": 1 }
     }
   ],
@@ -286,7 +381,15 @@ Click **Store** to download the current configuration as `magnet_sim_config.json
       "x": 0, "y": 0, "z": 1,
       "from": 0, "to": 90, "steps": 20,
       "fixtures": [0]
+    },
+    {
+      "type": "parameter",
+      "param": "gap",
+      "from": 6, "to": 14, "steps": 8
     }
+  ],
+  "outputs": [
+    { "name": "hz_x2", "expr": "2 * hz", "unit": "mT", "yaxis": "left", "unwrap": false, "dofs": [0, 2] }
   ]
 }
 ```
@@ -306,7 +409,11 @@ Required top-level keys: `fixtures`, `sensors`, and `dofs` (a 1–4 element arra
   minimal rotation the old code derived from it, so the geometry and field are unchanged. A `cuboid`
   without `magDir` gets its magnetization direction derived from its old `polarization`/`polAngle`.
 
-So configs from any earlier version continue to load unchanged.
+- `params`, `outputs` and sensor `name`s are optional; configs without them load and behave exactly
+  as before. An output without `dofs` is shown in every sweep.
+
+So configs from any earlier version continue to load unchanged. (The reverse is not true: a config
+that uses expressions cannot be opened by an older copy of the app.)
 
 ---
 
@@ -320,11 +427,15 @@ You can drive the app entirely from URL parameters — useful for scripted batch
 | `stepA`…`stepD` | integer (0 … that DOF.steps)   | Set the slider for DOF A/B/C/D to this step    |
 | `simulate`      | letters, e.g. `A`, `AB`, `ABC` | Run the specified sweep(s) automatically       |
 | `export`        | letters, e.g. `A`, `AB`, `ABC` | Download CSV(s) after simulation               |
+| `param.<name>`  | number or expression           | Override a parameter of the loaded config      |
 
 Letters map to DOFs by position: `A` → first DOF, `B` → second, `C` → third, `D` → fourth. Letters
 beyond the number of configured DOFs are ignored.
 
-Parameters are processed in order: config load → set sliders → simulate → export.
+Parameters are processed in order: config load → parameter overrides → set sliders → simulate →
+export. `param.<name>` lets one config be batch-run as many design variants, e.g.
+`?config=demos/demo1_differential_button.json&param.pitch=12&simulate=A&export=A`; an unknown name
+is ignored with a console warning. A parameter that a DOF slider drives takes the slider's value.
 
 ### Examples
 
@@ -431,4 +542,11 @@ The tests cover:
 python test_backend.py
 ```
 
-All 27 checks print `[PASS]` or `[FAIL]` and the script exits non-zero on any failure.
+All 30 checks print `[PASS]` or `[FAIL]` and the script exits non-zero on any failure.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE): free to use, copy, modify and redistribute, including
+commercially, as long as the copyright notice and license text are kept.
