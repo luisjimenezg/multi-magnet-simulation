@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Help — Multi-Magnet Simulation</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <style>
+    /* Standalone view only. Inside the app the content of #help-content is shown in the help
+       dialog, styled by index.html's .help-body rules. */
+    body { max-width: 56rem; margin: 0 auto; padding: 1.5rem; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+<main id="help-content">
+
+<p class="help-lead">Multi-Magnet Simulation computes the magnetic field that one or more moving
+permanent magnets produce at a set of Hall sensors. You describe the parts that move
+(<strong>fixtures</strong>) and their <strong>magnets</strong>, how they can move
+(<strong>degrees of freedom</strong>), and where the <strong>sensors</strong> are; then sweep a
+movement and plot what each sensor reads.</p>
+
+<nav class="help-toc" aria-label="Help contents">
+  <a href="#help-start">Getting started</a>
+  <a href="#help-layout">The screen</a>
+  <a href="#help-params">Parameters &amp; expressions</a>
+  <a href="#help-fixtures">Fixtures &amp; magnets</a>
+  <a href="#help-dofs">Degrees of freedom</a>
+  <a href="#help-sensors">Sensors</a>
+  <a href="#help-outputs">Outputs</a>
+  <a href="#help-plots">Simulating, plots &amp; export</a>
+  <a href="#help-files">Config files &amp; links</a>
+  <a href="#help-engine">Engine, privacy &amp; local version</a>
+  <a href="#help-tips">Tips &amp; troubleshooting</a>
+</nav>
+
+<!-- ============================================================ -->
+<section id="help-start">
+<h2>Getting started</h2>
+<p>The quickest way to learn the tool is to open a demo, move its sliders and simulate it:</p>
+<table>
+  <thead><tr><th>Demo</th><th>What it shows</th></tr></thead>
+  <tbody>
+    <tr><td><a href="index.html?config=demos/demo1_differential_button.json">Differential push button</a></td>
+        <td>Two opposite magnets under two sensors; parameters (<code>pitch</code>, <code>gap</code>),
+            a parameter sweep of the air gap, and a <code>diff</code> output.</td></tr>
+    <tr><td><a href="index.html?config=demos/demo2_rotary_push.json">Rotary knob with push</a></td>
+        <td>Two fixtures moved by different DOFs, named sensors, and an <code>atan2</code> angle
+            output on the right-hand axis.</td></tr>
+    <tr><td><a href="index.html?config=demos/demo3_joystick_3dof.json">3-DOF joystick</a></td>
+        <td>Tilt X, tilt Y and push of one magnet: hold two DOFs, sweep the third, and see the
+            cross-axis coupling.</td></tr>
+  </tbody>
+</table>
+<p>Opening a demo replaces the current design — <strong>Store</strong> yours first if you want to
+keep it.</p>
+<ol>
+  <li>Drag the <strong>DOF sliders</strong> at the bottom of the 3D view: the magnets move.</li>
+  <li>Click <strong>Simulate A</strong>: DOF A is swept over its whole range while the other DOFs stay
+      where their sliders are. One line per sensor appears in the plot.</li>
+  <li>Change something in the sidebar (a dimension, a position…). The plot dims and says
+      <em>outdated</em>; simulate again to refresh it.</li>
+  <li><strong>Export CSV</strong> downloads the numbers; <strong>Store</strong> saves the whole design as
+      a JSON file you can <strong>Load</strong> later.</li>
+</ol>
+<p>Units everywhere: <strong>mm</strong>, <strong>degrees</strong>, <strong>mT</strong>. Coordinates
+are right-handed with <strong>Z up</strong>; the gizmo in the lower-left corner of the 3D view shows the
+axes.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-layout">
+<h2>The screen</h2>
+<ul>
+  <li><strong>Sidebar (left)</strong> — the design, in collapsible sections: Parameters, Fixtures (each
+      with its magnets), DOFs, Sensors, Outputs. <strong>Load</strong> / <strong>Store</strong> and
+      <strong>?</strong> (this help) are at the top; each section title has its own <strong>?</strong>.
+      The engine line and the 🔒 line open the <em>About</em> dialog.</li>
+  <li><strong>3D view (top right)</strong> — magnets are drawn red (north) and blue (south); sensors are
+      a yellow arrow (sensitive axis) with a ring. Drag to orbit, right-drag to pan, scroll to zoom.
+      Hover a magnet or sensor to see its name.</li>
+  <li><strong>DOF sliders</strong> — one per DOF, over the 3D view: step number and physical value.</li>
+  <li><strong>Plot strip (bottom right)</strong> — one panel per DOF. Drag the divider above it to make
+      it taller or shorter.</li>
+</ul>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-params">
+<h2>Parameters &amp; expressions</h2>
+<p>A <strong>parameter</strong> is a named value (<code>gap = 10</code>) that any numeric field can use.
+Define the design through a few parameters and you can change it in one place — or sweep a parameter
+with a <a href="#help-dofs">parameter DOF</a>.</p>
+<p>Every numeric field accepts a number <em>or</em> an expression:</p>
+<table>
+  <thead><tr><th>Field</th><th>Expression</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>magnet x</td><td><code>-pitch/2</code></td><td>left magnet, half the spacing from the centre</td></tr>
+    <tr><td>magnet x</td><td><code>pitch/2</code></td><td>right magnet</td></tr>
+    <tr><td>sensor z</td><td><code>gap + mag_h/2</code></td><td>sensor plane above the magnet top</td></tr>
+    <tr><td>ring outer Ø</td><td><code>inner_d + 2*wall</code></td><td>derived dimension</td></tr>
+    <tr><td>sensor x</td><td><code>r*cos(30)</code></td><td>point on a circle (trig in degrees)</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Operators <code>+ - * / ^</code> (<code>**</code> also works) and parentheses; constant
+      <code>pi</code>.</li>
+  <li>Functions <code>sqrt abs sign min max hypot round floor ceil exp ln log10</code>.</li>
+  <li><strong>Trigonometry uses degrees:</strong> <code>sin cos tan</code> take degrees;
+      <code>asin acos atan atan2(y, x)</code> return degrees.</li>
+  <li>Parameters may use each other in any order (<code>gap = mag_h/2 + 1</code>); a circular
+      definition is an error.</li>
+  <li>Names: letters, digits and <code>_</code>, not starting with a digit, and not a function name,
+      <code>pi</code>, <code>S0</code>, <code>S1</code>… or <code>dofA</code>, <code>dofB</code>… (those are
+      used by <a href="#help-outputs">outputs</a>).</li>
+</ul>
+<p>A field holding an expression turns <span style="color:#6af">blue</span>: hover it to see the
+formula and its value. A field that can't be evaluated turns <span style="color:#f88">red</span> (the
+tooltip says why) and the Simulate buttons stay disabled until it is fixed. Below each parameter its
+current value is shown, and which DOF slider sets it, if any.</p>
+<p>In a field holding a plain number, <kbd>↑</kbd>/<kbd>↓</kbd> step the value
+(<kbd>Shift</kbd> = ×10).</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-fixtures">
+<h2>Fixtures &amp; magnets</h2>
+<p>A <strong>fixture</strong> is one rigid moving part of your device — a button cap, a rotor, a
+joystick stick — and carries its own magnets. Its <strong>origin</strong> and
+<strong>orientation</strong> place it in the world; its magnets are placed <em>relative to the
+fixture</em>, so they move with it. Use several fixtures when parts move independently (e.g. a knob
+that turns and a separate plunger that is pressed).</p>
+
+<h3>Magnet fields</h3>
+<table>
+  <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>Br (mT)</td><td>Remanence: ≈ 1200 for N35, ≈ 1320 for N42, ≈ 1450 for N52 NdFeB.</td></tr>
+    <tr><td>Shape</td><td>Cylinder (Ø, h), cuboid (sx, sy, sz), ring (inner Ø, outer Ø, h), sphere (Ø).</td></tr>
+    <tr><td>Position</td><td>Magnet centre, in the fixture's frame (mm).</td></tr>
+    <tr><td>Orientation</td><td>Rotation of the magnet body: axis (ax, ay, az) and angle θ in degrees. A
+        cylinder's or ring's axis is its local Z, so <code>(1, 0, 0), 90°</code> lays it on its side.</td></tr>
+  </tbody>
+</table>
+
+<h3>Magnetization</h3>
+<ul>
+  <li><strong>Axial</strong> (cylinder, ring) — along the magnet's own axis: north on top.</li>
+  <li><strong>Diametric</strong> (cylinder, sphere) — across the axis, at the angle <em>polAngle</em>.
+      Typical for rotary angle sensing: a diametric disc on a shaft.</li>
+  <li><strong>Radial</strong> (ring) — a multipole ring: <em>polePairs</em> pairs of alternating sectors
+      (<code>1</code> = a diametric ring, <code>2</code> = four poles…). <em>Pole split</em> also flips the
+      polarity between the top and bottom halves of each sector.</li>
+  <li><strong>Cuboid</strong> — a free direction <em>magDir</em> in the block's own frame:
+      <code>(0,0,1)</code> through the sz faces, <code>(1,0,0)</code> through the sx faces,
+      <code>(1,0,1)</code> diagonally.</li>
+</ul>
+<p>The body orientation and the magnetization are independent: rotate a block with
+<em>orientation</em>, and choose which faces are poles with <em>magDir</em>.</p>
+
+<h3>Example — a push button with two opposite magnets</h3>
+<p>Parameters <code>pitch = 14</code>, <code>gap = 10</code>. One fixture <em>Button carrier</em> at the
+origin, two Ø8 × 3 mm cylinders (Br 1320, axial):</p>
+<ul>
+  <li>Magnet 0 at <code>x = -pitch/2</code>, orientation <code>(0,1,0), 0°</code> → north up.</li>
+  <li>Magnet 1 at <code>x = pitch/2</code>, orientation <code>(0,1,0), 180°</code> → flipped, north down.</li>
+</ul>
+<p>This is the <a href="index.html?config=demos/demo1_differential_button.json">first demo</a>.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-dofs">
+<h2>Degrees of freedom (DOFs)</h2>
+<p>A DOF is one way the device can move — press, turn, tilt — or a design value you want to vary.
+There are 1 to 4 (A–D): <strong>+ Add DOF</strong> adds one, ✕ on its title removes it. Each DOF has a
+slider over the 3D view and its own plot panel.</p>
+<table>
+  <thead><tr><th>Type</th><th>Moves the checked fixtures…</th></tr></thead>
+  <tbody>
+    <tr><td>Local Translation</td><td>along a direction given in the fixture's own frame</td></tr>
+    <tr><td>Local Rotation</td><td>about an axis given in the fixture's own frame</td></tr>
+    <tr><td>World Translation</td><td>along a direction in world coordinates</td></tr>
+    <tr><td>World Rotation</td><td>about an axis in world coordinates</td></tr>
+    <tr><td>Parameter</td><td>nothing directly: its slider sets a <a href="#help-params">parameter</a></td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>Drives fixtures</strong> — tick the fixtures this DOF moves; the others stay put.</li>
+  <li><strong>Direction / axis</strong> (x, y, z) — need not be a unit vector. For a rotation,
+      <strong>axis position</strong> is a point the axis passes through.</li>
+  <li><strong>Range</strong> — <em>from</em> and <em>to</em> in mm (translation), degrees (rotation) or
+      parameter units; <strong>steps</strong> intervals give steps + 1 points.</li>
+  <li><strong>Description</strong> (optional, up to 60 characters) — e.g. <em>Vertical magnet
+      travel</em>. Shown next to the slider and the section title; hover them or the Simulate button to
+      read it whole.</li>
+</ul>
+<p><strong>Local or world?</strong> If the fixture is tilted, a local translation along Z follows the
+tilt, while a world translation along Z goes straight up. Use local for movements that belong to the
+part (a plunger in its guide), world for movements of the whole assembly.</p>
+
+<h3>Examples</h3>
+<table>
+  <thead><tr><th>Movement</th><th>Type</th><th>Direction / axis</th><th>Axis position</th><th>Range</th></tr></thead>
+  <tbody>
+    <tr><td>Button press, 4 mm up</td><td>Local Translation</td><td>(0, 0, 1)</td><td>—</td><td>0 → 4</td></tr>
+    <tr><td>Knob turn, full circle</td><td>World Rotation</td><td>(0, 0, 1)</td><td>(0, 0, 0)</td><td>0 → 360</td></tr>
+    <tr><td>Joystick tilt ±15° about a pivot at z = 10</td><td>Local Rotation</td><td>(1, 0, 0)</td><td>(0, 0, 10)</td><td>-15 → 15</td></tr>
+    <tr><td>Air gap from 6 to 14 mm</td><td>Parameter <code>gap</code></td><td>—</td><td>—</td><td>6 → 14</td></tr>
+  </tbody>
+</table>
+
+<h3>Parameter DOFs</h3>
+<p>A parameter DOF answers design questions — <em>how much signal do I lose with a larger gap?</em>,
+<em>does a bigger magnet help?</em> Its slider replaces the parameter's own value, and everything
+written with that parameter follows (sizes, Br, positions, even sensor positions). The Parameters
+section shows <em>set by DOF B slider</em> next to it. Two DOFs can't drive the same parameter.</p>
+
+<h3>How a sweep works</h3>
+<p><strong>Simulate A</strong> runs DOF A over its whole range while every other DOF stays at its
+current slider position; the plot title lists those held values. To compare, e.g., the press curve
+with the knob at 0° and at 90°: set the knob slider, simulate, tick <em>persistence</em>, move the
+knob slider, simulate again.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-sensors">
+<h2>Sensors</h2>
+<p>A sensor is a linear Hall sensor fixed in the world (it does not move with the fixtures). It reads
+one number in mT: the field component along its <strong>sensitive axis</strong>.</p>
+<ul>
+  <li><strong>Position</strong> — world coordinates (mm). Expressions work: <code>pitch/2</code>,
+      <code>gap</code>…</li>
+  <li><strong>Sensitive axis</strong> — <code>(0,0,1)</code> reads Bz, <code>(1,0,0)</code> reads Bx.
+      Two sensors at the same point with axes X and Y give the two components of an angle sensor.</li>
+  <li><strong>Name</strong> (optional) — used in the legend, the 3D tooltip and the CSV columns, and
+      usable in output formulas instead of <code>S0</code>, <code>S1</code>… if it is a valid name
+      (letters, digits, <code>_</code>), unique, and not a parameter name. Otherwise the field turns
+      amber and the name stays a label.</li>
+</ul>
+<p>Example: a 3-axis sensor is three sensors at the same position named <code>hx</code>,
+<code>hy</code>, <code>hz</code> with axes X, Y, Z.</p>
+<p>When a sensor is removed, <code>S2</code>, <code>S3</code>… in output formulas are renumbered;
+references to the removed one become <code>S1_removed</code> and show as an error.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-outputs">
+<h2>Outputs</h2>
+<p>An <strong>output</strong> is a formula computed from a finished sweep and drawn as a dashed line
+— a differential signal, an angle, a position estimate, the error of an estimate. Outputs are
+exported to the CSV as <code>out_&lt;name&gt;</code>. Editing them redraws the plot without simulating
+again.</p>
+<p>A formula can use:</p>
+<table>
+  <thead><tr><th>Name</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td><code>S0</code>, <code>S1</code>… or sensor names</td><td>sensor readings (mT)</td></tr>
+    <tr><td>parameter names</td><td>their value (in a parameter sweep, the value at that step)</td></tr>
+    <tr><td><code>dofA</code>, <code>dofB</code>…</td><td>DOF values: the swept DOF runs through its
+        range, the others keep their slider value (mm, ° or parameter value)</td></tr>
+    <tr><td>other output names</td><td>the other output's result (after <em>unwrap</em>, if ticked)</td></tr>
+  </tbody>
+</table>
+<p>The line under the Outputs section lists every name available in your design.</p>
+
+<h3>Examples</h3>
+<table>
+  <thead><tr><th>name</th><th>expression</th><th>unit</th><th>axis</th><th>use</th></tr></thead>
+  <tbody>
+    <tr><td><code>diff</code></td><td><code>left - right</code></td><td>mT</td><td>left</td>
+        <td>differential signal; rejects uniform stray fields</td></tr>
+    <tr><td><code>mag</code></td><td><code>hypot(hx, hy)</code></td><td>mT</td><td>left</td>
+        <td>in-plane field magnitude</td></tr>
+    <tr><td><code>angle</code></td><td><code>atan2(hy, hx)</code></td><td>°</td><td>right, unwrap</td>
+        <td>knob angle from an X/Y sensor pair</td></tr>
+    <tr><td><code>err</code></td><td><code>angle - dofA - 180</code></td><td>°</td><td>right</td>
+        <td>angle error against the true rotation (here with a 180° offset)</td></tr>
+    <tr><td><code>pos</code></td><td><code>(S0 - S1) / (S0 + S1)</code></td><td></td><td>right</td>
+        <td>ratiometric position, insensitive to Br/temperature</td></tr>
+  </tbody>
+</table>
+
+<h3>Building a formula in steps</h3>
+<p>An output can use other outputs by name, so a long formula can be split into readable steps. With
+parameters <code>a1</code> and <code>a3</code>:</p>
+<table>
+  <thead><tr><th>name</th><th>expression</th></tr></thead>
+  <tbody>
+    <tr><td><code>psi</code></td><td><code>atan2(SB_X - SA_X, SB_Y - SA_Y)</code></td></tr>
+    <tr><td><code>theta</code></td><td><code>a1*psi + a3*psi^3</code></td></tr>
+    <tr><td><code>theta_err</code></td><td><code>theta - dofA</code></td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>The order in the list doesn't matter. Using each other in a circle (<code>psi</code> uses
+      <code>theta</code> uses <code>psi</code>) is shown as an error.</li>
+  <li>An intermediate output can be unticked in <strong>Show in sweeps</strong>: it is still computed
+      for the outputs that use it, but kept out of the plot and the CSV.</li>
+  <li>To be usable by other formulas an output name follows the parameter-name rules and must not
+      repeat a parameter, sensor or another output name (otherwise it turns amber).</li>
+</ul>
+
+<h3>Options</h3>
+<ul>
+  <li><strong>Show in sweeps</strong> — the DOF sweeps the output appears in. Untick where it isn't
+      meaningful (an angle in a push sweep).</li>
+  <li><strong>Left / Right axis</strong> — left shares the mT axis with the sensors; right is a second
+      axis for other units (°, ratios).</li>
+  <li><strong>unwrap °</strong> — removes the ±360° jumps of an angle, so a full turn is one straight
+      line.</li>
+</ul>
+<p>A step where a formula is undefined (<code>sqrt</code> of a negative, division by zero) is a gap
+in the plot and an empty CSV cell.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-plots">
+<h2>Simulating, plots &amp; export</h2>
+<ul>
+  <li><strong>Simulate X</strong> — sweeps DOF X (see <a href="#help-dofs">How a sweep works</a>). It
+      is disabled, with the reason shown next to it, while something blocks it: an expression error, no
+      magnets or sensors, an empty range, a DOF that drives no fixture…</li>
+  <li><strong>Outdated</strong> — after a change the plot dims instead of disappearing, and Export is
+      disabled until you simulate again (the numbers would no longer match the design).</li>
+  <li><strong>persistence</strong> — keeps earlier results as faded lines behind the new one (up to 8),
+      like an oscilloscope. Tick it, change a parameter, simulate; repeat to compare variants.
+      Unticking it clears them.</li>
+  <li><strong>⤢</strong> — enlarged view, with zoom, pan and <em>download as PNG</em>. The checkboxes
+      above it (or a click on a legend entry) hide or show each signal in that view only. Close with ✕,
+      <kbd>Esc</kbd> or a click outside.</li>
+  <li><strong>Export CSV</strong> — <code>dofA_sweep.csv</code>, with columns <code>step_index</code>,
+      <code>phys_value</code>, one per sensor (<code>sensor_0_mT</code> or
+      <code>sensor_0_&lt;name&gt;_mT</code>) and one per output shown (<code>out_&lt;name&gt;</code>).</li>
+</ul>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-files">
+<h2>Config files &amp; links</h2>
+<p><strong>Store</strong> downloads the design as <code>magnet_sim_config.json</code> — formulas as
+typed, plus the slider positions. <strong>Load</strong> opens one from your disk. Files are read and
+written locally, never uploaded.</p>
+<p>A link can load a design and run it. Parameters go after <code>?</code> or, to keep them out of the
+web host's logs, after <code>#</code>:</p>
+<table>
+  <thead><tr><th>Parameter</th><th>Example</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>config</code></td><td><code>config=demos/demo1_differential_button.json</code></td><td>load a config file from the site</td></tr>
+    <tr><td><code>param.&lt;name&gt;</code></td><td><code>param.gap=8</code></td><td>override a parameter (number or expression)</td></tr>
+    <tr><td><code>stepA</code>…<code>stepD</code></td><td><code>stepB=5</code></td><td>set a slider to a step</td></tr>
+    <tr><td><code>simulate</code></td><td><code>simulate=AB</code></td><td>run those sweeps</td></tr>
+    <tr><td><code>export</code></td><td><code>export=A</code></td><td>download their CSVs</td></tr>
+    <tr><td><code>engine</code></td><td><code>engine=browser</code></td><td>force the calculation engine</td></tr>
+  </tbody>
+</table>
+<p>Example: <a href="index.html#config=demos/demo1_differential_button.json&amp;param.pitch=12&amp;simulate=A"><code>index.html#config=demos/demo1_differential_button.json&amp;param.pitch=12&amp;simulate=A</code></a>
+— the first demo with the magnets 12 mm apart, swept at once.</p>
+<p>The local version also includes <code>automate_export.py</code>, which exports many sweeps and
+parameter variants to CSV in one run (see the README).</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-engine">
+<h2>Engine, privacy &amp; local version</h2>
+<p>The field is computed with <a href="https://magpylib.readthedocs.io/" target="_blank" rel="noopener noreferrer">Magpylib</a>
+(analytic solutions for each magnet shape). The sidebar shows where it runs:</p>
+<ul>
+  <li><strong>In your browser</strong> (web version) — Python compiled to WebAssembly. The first
+      simulation waits a few seconds while the engine loads; after that it stays ready.</li>
+  <li><strong>Local Python</strong> (local version) — <code>server.py</code> on your computer:
+      faster, and nothing is loaded from the web for the calculation.</li>
+</ul>
+<p>🔒 <strong>Your designs stay on your computer</strong> in both cases: nothing you design, compute
+or export is uploaded, and the page has no analytics or cookies. Click the 🔒 line in the sidebar for
+the details and the link to download the local version (needs Python 3.11+; unzip and double-click
+<code>start_server.bat</code> on Windows or run <code>sh start_server.sh</code> on macOS / Linux).</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="help-tips">
+<h2>Tips &amp; troubleshooting</h2>
+<ul>
+  <li><strong>A Simulate button is greyed out</strong> — the text next to it (and its tooltip) says
+      why; red fields in the sidebar are expression errors.</li>
+  <li><strong>The curve is flat</strong> — check that the DOF drives the right fixture (<em>Drives
+      fixtures</em>), that <em>from</em> ≠ <em>to</em>, and that the sensor axis points along the
+      field component that changes.</li>
+  <li><strong>The angle output jumps by 360°</strong> — tick <em>unwrap °</em>.</li>
+  <li><strong>The output values are tiny next to the sensors</strong> — put the output on the right
+      axis, or hide the sensors in the enlarged view.</li>
+  <li><strong>Very close to a magnet</strong> — the readings grow fast; a sensor inside a magnet
+      gives meaningless values.</li>
+  <li><strong>Opened from a file (<code>file://</code>)</strong> — only the 3D view works; use the
+      web version or the local start script to simulate.</li>
+</ul>
+</section>
+
+</main>
+</body>
+</html>

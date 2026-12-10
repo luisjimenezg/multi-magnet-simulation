@@ -17,6 +17,7 @@ ROOT = Path(__file__).parent
 
 FILES = [
     "index.html",
+    "help.html",                # opened in a dialog by index.html, or on its own
     "field_core.py",            # the physics, loaded by the in-browser engine
     "field_worker.js",
     "default_config.json",

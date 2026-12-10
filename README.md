@@ -64,7 +64,7 @@ to the old one). Stop the other copy, or use `python server.py --port 8010`.
 ### Publish the web version (Cloudflare Pages)
 
 The web version is static — no server code runs online. [`build_site.py`](build_site.py) copies an
-explicit allow-list into `site/`: `index.html`, `field_core.py`, `field_worker.js`, the pinned
+explicit allow-list into `site/`: `index.html`, `help.html`, `field_core.py`, `field_worker.js`, the pinned
 Magpylib wheel in `vendor/`, `default_config.json`, `demos/*.json`, `_headers`, `LICENSE`,
 `THIRD_PARTY_NOTICES.md`, plus a `404.html`. Nothing else in the repository (local configs,
 exports, notes, tooling) is published.
@@ -112,9 +112,14 @@ values. You can also load them with the sidebar **Load** button instead of the U
 
 The app has three main areas:
 
-- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load/Store buttons. Under them, the active calculation engine and the 🔒 privacy line (both open an *About* dialog with the privacy details, the source code and the local-version download).
+- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load/Store buttons and **?** (Help). Under them, the active calculation engine and the 🔒 privacy line (both open an *About* dialog with the privacy details, the source code and the local-version download).
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
+
+**Help** — the **?** next to Load/Store opens a help window over the app (close it with ✕, Esc or
+a click outside) with a guided start, worked examples for every section and troubleshooting tips.
+Each sidebar section title, and the enlarged plot view, has its own small **?** that opens the help at
+that topic. The same content is the standalone page [`help.html`](help.html) (*Open in a new tab*).
 
 ---
 

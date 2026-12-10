@@ -241,6 +241,41 @@
     #about-dialog footer { margin: 1rem 0 0; padding: 0.6rem 0 0; display: flex; gap: 0.5rem; justify-content: flex-end; }
     #about-dialog footer > * { margin: 0; }
     .about-close { float: right; margin: 0; padding: 0.1rem 0.55rem; }
+
+    /* Help: help.html's #help-content shown in a large dialog (✕, Esc or a backdrop click close it).
+       The "?" buttons (data-help="<section>") open it at that section. */
+    .help-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 1.15rem; height: 1.15rem; padding: 0; margin: 0 0 0 0.35rem;
+      border-radius: 50%; font-size: 0.7rem; font-weight: 700; line-height: 1;
+      vertical-align: middle;
+      background: transparent; color: var(--pico-muted-color);
+      border: 1px solid var(--pico-muted-border-color);
+    }
+    .help-btn:hover { color: #fff; border-color: #6af; }
+    .sidebar-toolbar .help-btn { width: 1.6rem; height: 1.6rem; font-size: 0.85rem; margin: 0; align-self: center; }
+    #help-dialog { width: min(60rem, 92vw); max-width: none; height: 90vh; max-height: none; padding: 0; }
+    #help-dialog > article {
+      margin: 0; padding: 0; height: 100%; max-height: none; width: 100%; max-width: none;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    #help-dialog .help-head {
+      display: flex; align-items: center; gap: 0.6rem; flex-shrink: 0; margin: 0;
+      padding: 0.5rem 1rem; border-bottom: 1px solid var(--pico-muted-border-color);
+    }
+    #help-dialog .help-head h2 { flex: 1; margin: 0; font-size: 1.05rem; }
+    #help-dialog .help-head a { font-size: 0.78rem; }
+    #help-dialog .help-head button { margin: 0; padding: 0.1rem 0.55rem; }
+    .help-body { flex: 1; overflow-y: auto; padding: 0.8rem 1.4rem 2rem; font-size: 0.85rem; }
+    .help-body h2 { font-size: 1.1rem; margin: 1.6rem 0 0.5rem; padding-top: 0.6rem;
+                    border-top: 1px solid var(--pico-muted-border-color); }
+    .help-body h3 { font-size: 0.92rem; margin: 1rem 0 0.35rem; }
+    .help-body p, .help-body ul, .help-body ol, .help-body table { margin-bottom: 0.6rem; }
+    .help-body table { font-size: 0.8rem; }
+    .help-body th, .help-body td { padding: 0.25rem 0.5rem; }
+    .help-body section.help-flash h2 { color: #6af; }
+    .help-toc { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin: 0.4rem 0 0.8rem; font-size: 0.8rem; }
+    .help-lead { font-size: 0.9rem; }
     #zoom-plot { flex: 1; min-height: 0; }
 
     /* One-line toolbar: a long status is shortened with … (full text in its tooltip). */
@@ -624,6 +659,7 @@
         <div class="zoom-frame">
           <div class="zoom-head">
             <span id="zoom-label"></span>
+            <button type="button" class="help-btn" data-help="plots" title="Help: plots" aria-label="Help: plots">?</button>
             <button id="zoom-close" type="button" class="outline secondary" title="Close (Esc)">✕</button>
           </div>
           <div id="zoom-traces" title="Show or hide each signal in this enlarged view only"></div>
@@ -634,6 +670,18 @@
     </div><!-- /#main -->
 
   </div><!-- /#app -->
+
+  <!-- Help: filled from help.html on first open (openHelp). -->
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <article>
+      <header class="help-head">
+        <h2 id="help-title">Help</h2>
+        <a href="help.html" target="_blank" rel="noopener">Open in a new tab</a>
+        <button type="button" class="outline secondary" data-close-help title="Close (Esc)" aria-label="Close help">✕</button>
+      </header>
+      <div class="help-body" id="help-body"><p>Loading…</p></div>
+    </article>
+  </dialog>
 
   <!-- About / privacy / local version. Opened from the sidebar's engine and privacy lines. -->
   <dialog id="about-dialog" aria-labelledby="about-title">
@@ -660,6 +708,8 @@
          calculation. Needs Python 3.11+. Unzip, then double-click <code>start_server.bat</code>
          (Windows) or run <code>sh start_server.sh</code> (macOS / Linux); the first start installs
          what it needs.</p>
+
+      <p><a href="help.html" data-help="start">How to use this tool (Help)</a></p>
 
       <p>Open source under the MIT license · <a href="THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">third-party notices</a>.
          Field physics by <a href="https://magpylib.readthedocs.io/" target="_blank" rel="noopener noreferrer">Magpylib</a>.</p>
@@ -1808,7 +1858,7 @@
         ? config.fixtures.map(buildFixtureCard).join('')
         : '<p class="empty-msg">No fixtures added.</p>';
       return `<details id="det-fixtures" open>
-        <summary>Fixtures (${config.fixtures.length})</summary>
+        <summary>Fixtures (${config.fixtures.length})<button type="button" class="help-btn" data-help="fixtures" title="Help: fixtures and magnets" aria-label="Help: fixtures and magnets">?</button></summary>
         ${body}
         <button type="button" id="add-fixture" class="btn-add outline">+ Add Fixture</button>
       </details>`;
@@ -1830,6 +1880,7 @@
           parameter's value); and other outputs by name, e.g. <code>psi</code> =
           <code>atan2(SB_X - SA_X, SB_Y - SA_Y)</code>, then <code>theta</code> =
           <code>a1*psi + a3*psi^3</code> (after unwrap, if ticked; no circular use).</p>
+        <p><a href="help.html#help-params" data-help="params">More examples in the Help →</a></p>
       </details>`;
 
     function buildParamsSection() {
@@ -1846,7 +1897,7 @@
           </div>`).join('')
         : '<p class="empty-msg">No parameters. Add one, then use its name in any numeric field.</p>';
       return `<details id="det-params" open>
-        <summary>Parameters (${config.params.length})</summary>
+        <summary>Parameters (${config.params.length})<button type="button" class="help-btn" data-help="params" title="Help: parameters and expressions" aria-label="Help: parameters and expressions">?</button></summary>
         ${body}
         <button type="button" id="add-param" class="btn-add outline">+ Add Parameter</button>
         ${EXPR_HELP}
@@ -1927,7 +1978,7 @@
           ${rangeRows(isRot ? 'deg' : 'mm')}`;
       }
       return `<details id="det-dof-${i}" open>
-        <summary title="${escAttr(dofTooltip(i))}">DOF ${label} — ${DOF_TYPE_LABELS[dof.type] || dof.type}${isParam && dof.param ? ` (${escHtml(dof.param)})` : ''}${removeBtn}<span class="dof-summary-desc">${escHtml(dofDescription(i))}</span></summary>
+        <summary title="${escAttr(dofTooltip(i))}">DOF ${label} — ${DOF_TYPE_LABELS[dof.type] || dof.type}${isParam && dof.param ? ` (${escHtml(dof.param)})` : ''}<button type="button" class="help-btn" data-help="dofs" title="Help: degrees of freedom" aria-label="Help: degrees of freedom">?</button>${removeBtn}<span class="dof-summary-desc">${escHtml(dofDescription(i))}</span></summary>
         ${body}
       </details>`;
     }
@@ -1960,7 +2011,7 @@
         ? config.sensors.map(buildSensorItem).join('')
         : '<p class="empty-msg">No sensors added.</p>';
       return `<details id="det-sensors">
-        <summary>Sensors (${config.sensors.length})</summary>
+        <summary>Sensors (${config.sensors.length})<button type="button" class="help-btn" data-help="sensors" title="Help: sensors" aria-label="Help: sensors">?</button></summary>
         ${body}
         <button type="button" id="add-sensor" class="btn-add outline">+ Add Sensor</button>
       </details>`;
@@ -1998,7 +2049,7 @@
           </div>`).join('')
         : '<p class="empty-msg">No outputs. An output is a formula of sensor values, DOF values (dofA…), parameters and other outputs (e.g. S0 - S1), plotted and exported with every sweep. See Expression syntax in Parameters.</p>';
       return `<details id="det-outputs" open>
-        <summary>Outputs (${config.outputs.length})</summary>
+        <summary>Outputs (${config.outputs.length})<button type="button" class="help-btn" data-help="outputs" title="Help: outputs" aria-label="Help: outputs">?</button></summary>
         ${body}
         <p class="hint" id="output-vars"></p>
         <button type="button" id="add-output" class="btn-add outline">+ Add Output</button>
@@ -2016,6 +2067,7 @@
           <div style="display:flex;gap:0.3rem;">
             <button type="button" id="load-config" class="outline contrast">Load</button>
             <button type="button" id="store-config" class="outline">Store</button>
+            <button type="button" class="help-btn" data-help="start" title="Help: how to use this tool" aria-label="Help: how to use this tool">?</button>
           </div>
         </div>
         <div class="sidebar-meta">
@@ -3368,6 +3420,55 @@
       const dlg = document.getElementById('about-dialog');
       dlg.addEventListener('click', e => {
         if (e.target === dlg || e.target.closest('[data-close-about]')) dlg.close();   // backdrop or ✕
+      });
+    }
+
+    // ---- Help ----
+    // help.html is a standalone page; its #help-content is shown here in a dialog. data-help="x"
+    // on any button/link opens it at section #help-x (delegated, so regenerated sidebar buttons work).
+    let helpLoaded = null;
+    function loadHelp() {
+      const body = document.getElementById('help-body');
+      helpLoaded ??= fetch('help.html')
+        .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(html => {
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const main = doc.getElementById('help-content');
+          if (!main) throw new Error('no content');
+          body.replaceChildren(...[...main.childNodes].map(n => document.importNode(n, true)));
+        })
+        .catch(() => {
+          helpLoaded = null;   // try again next time
+          body.innerHTML = '<p>The help could not be loaded here (a page opened from a file cannot read other files). ' +
+                           '<a href="help.html" target="_blank" rel="noopener">Open it in a new tab</a>.</p>';
+        });
+      return helpLoaded ?? Promise.resolve();
+    }
+    async function openHelp(section) {
+      const dlg = document.getElementById('help-dialog');
+      document.getElementById('about-dialog').close();
+      if (!dlg.open) dlg.showModal();
+      await loadHelp();
+      const body = document.getElementById('help-body');
+      const target = section && body.querySelector(`#help-${CSS.escape(section)}`);
+      body.querySelectorAll('.help-flash').forEach(el => el.classList.remove('help-flash'));
+      if (target) { target.classList.add('help-flash'); body.scrollTop = target.offsetTop - body.offsetTop; }
+      else body.scrollTop = 0;
+    }
+    document.addEventListener('click', e => {
+      const t = e.target.closest('[data-help]');
+      if (!t) return;
+      e.preventDefault();      // also keeps a "?" inside a <summary> from toggling its section
+      e.stopPropagation();
+      openHelp(t.dataset.help);
+    }, true);
+    {
+      const dlg = document.getElementById('help-dialog');
+      dlg.addEventListener('click', e => {
+        if (e.target === dlg || e.target.closest('[data-close-help]')) { dlg.close(); return; }
+        // In-page links ("#help-dofs") scroll inside the dialog instead of changing the page's URL.
+        const a = e.target.closest('a[href^="#help-"]');
+        if (a) { e.preventDefault(); openHelp(a.getAttribute('href').slice(6)); }
       });
     }
 
