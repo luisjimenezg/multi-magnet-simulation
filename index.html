@@ -193,7 +193,23 @@
       border-bottom: 1px solid var(--pico-muted-border-color);
       flex-shrink: 0;
     }
-    .zoom-head span { flex: 1; font-size: 0.8rem; color: var(--pico-muted-color); }
+    .zoom-head > span { flex: 1; font-size: 0.8rem; color: var(--pico-muted-color); }
+    /* Per-signal show/hide checkboxes of the enlarged view (view state only). */
+    #zoom-traces {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.15rem 0.8rem;
+      padding: 0.25rem 0.6rem;
+      border-bottom: 1px solid var(--pico-muted-border-color);
+      font-size: 0.78rem;
+      flex-shrink: 0;
+    }
+    #zoom-traces:empty { display: none; }
+    .zoom-trace { display: flex; align-items: center; gap: 0.3rem; margin: 0; cursor: pointer; color: #ccc; }
+    .zoom-trace input { margin: 0; }
+    .zoom-trace .swatch { display: inline-block; width: 16px; border-top: 2px solid; }
+    .zoom-trace .swatch.dash { border-top-style: dashed; }
+    .zoom-trace.off { color: #777; }
     .zoom-head button { margin: 0; padding: 0.1rem 0.55rem; font-size: 1rem; line-height: 1.2; }
 
     /* Engine indicator + privacy line under the sidebar toolbar (both open the About dialog). */
@@ -610,6 +626,7 @@
             <span id="zoom-label"></span>
             <button id="zoom-close" type="button" class="outline secondary" title="Close (Esc)">✕</button>
           </div>
+          <div id="zoom-traces" title="Show or hide each signal in this enlarged view only"></div>
           <div id="zoom-plot"></div>
         </div>
       </div>
@@ -977,6 +994,7 @@
       if (!/^[A-Za-z_]\w*$/.test(name)) return 'use letters, digits and _ (not starting with a digit)';
       if (Object.hasOwn(EXPR_FUNCS, name) || Object.hasOwn(EXPR_CONSTS, name)) return `'${name}' is a built-in function or constant`;
       if (/^S\d+$/.test(name)) return `'${name}' is reserved for sensor values`;
+      if (/^dof[A-Z]$/.test(name)) return `'${name}' is reserved for DOF values`;
       return null;
     }
 
@@ -1112,15 +1130,22 @@
       // Rewrite S<k> references in an output expression after sensor `removed` was deleted:
       // higher indices shift down; references to the removed sensor become an unknown name
       // (S<k>_removed), so they show up as an error rather than silently reading another sensor.
+      return renumberRefs(src, removed, /^S(\d+)$/, m => +m[1], k => `S${k}`);
+    }
+    function renumberDofRefs(src, removed) {
+      // Same for dofA/dofB/… after DOF `removed` was deleted (dofC -> dofB, dofB -> dofB_removed).
+      return renumberRefs(src, removed, /^dof([A-Z])$/, m => m[1].charCodeAt(0) - 65, k => `dof${dofLabel(k)}`);
+    }
+    function renumberRefs(src, removed, re, indexOf, nameOf) {
       if (typeof src !== 'string') return src;
       let toks;
       try { toks = tokenizeExpr(src); } catch { return src; }
       let out = '', last = 0;
       for (const t of toks) {
-        const m = t.t === 'id' ? /^S(\d+)$/.exec(t.v) : null;
+        const m = t.t === 'id' ? re.exec(t.v) : null;
         if (!m) continue;
-        const k = +m[1];
-        const rep = k === removed ? `S${k}_removed` : k > removed ? `S${k - 1}` : null;
+        const k = indexOf(m);
+        const rep = k === removed ? `${nameOf(k)}_removed` : k > removed ? nameOf(k - 1) : null;
         if (rep === null) continue;
         out += src.slice(last, t.s) + rep;
         last = t.e;
@@ -1457,6 +1482,9 @@
       const n     = dof.steps + 1;
       const xs    = new Float64Array(n);
       for (let i = 0; i < n; i++) xs[i] = dofValueAt(dof, i);
+      // Physical value of every DOF during this sweep (null = the swept one, whose value is xs[i]);
+      // exposed to output formulas as dofA, dofB, …
+      const dofHeld = base.dofs.map((d, k) => (k === dofIndex ? null : dofValueAt(d, steps[k] ?? 0)));
 
       let body, paramScopes;
       if (dof.type === 'parameter') {
@@ -1490,7 +1518,7 @@
       }
 
       const results = (await fieldRequest(body)).map(arr => Float64Array.from(arr));
-      return { n, xs, results, paramScopes };
+      return { n, xs, results, paramScopes, dofHeld };
     }
 
 
@@ -1795,8 +1823,13 @@
           Functions <code>sqrt abs sign min max hypot round floor ceil exp ln log10</code>.</p>
         <p><strong>Trig uses degrees:</strong> <code>sin cos tan</code> take degrees;
           <code>asin acos atan atan2(y, x)</code> return degrees.</p>
-        <p>Lengths are mm, angles degrees, fields mT. Outputs can also use sensor values
-          <code>S0</code>, <code>S1</code>, … or sensor names.</p>
+        <p>Lengths are mm, angles degrees, fields mT.</p>
+        <p><strong>Output formulas</strong> can also use: sensor values <code>S0</code>,
+          <code>S1</code>, … or sensor names (mT); DOF values <code>dofA</code>, <code>dofB</code>, …
+          (the swept DOF runs through its range, the others keep their slider value; mm, ° or the
+          parameter's value); and other outputs by name, e.g. <code>psi</code> =
+          <code>atan2(SB_X - SA_X, SB_Y - SA_Y)</code>, then <code>theta</code> =
+          <code>a1*psi + a3*psi^3</code> (after unwrap, if ticked; no circular use).</p>
       </details>`;
 
     function buildParamsSection() {
@@ -1963,7 +1996,7 @@
               <label title="Remove ±360° jumps, e.g. from atan2"><input type="checkbox" data-path="outputs.${i}.unwrap" ${o.unwrap ? 'checked' : ''}>unwrap °</label>
             </div>
           </div>`).join('')
-        : '<p class="empty-msg">No outputs. An output is a formula of sensor values (e.g. S0 - S1), plotted and exported with every sweep.</p>';
+        : '<p class="empty-msg">No outputs. An output is a formula of sensor values, DOF values (dofA…), parameters and other outputs (e.g. S0 - S1), plotted and exported with every sweep. See Expression syntax in Parameters.</p>';
       return `<details id="det-outputs" open>
         <summary>Outputs (${config.outputs.length})</summary>
         ${body}
@@ -2119,6 +2152,7 @@
           // Keep each output's sweep list valid: drop k, shift higher indices down.
           config.outputs.forEach(o => {
             o.dofs = o.dofs.filter(j => j !== k).map(j => (j > k ? j - 1 : j));
+            o.expr = renumberDofRefs(o.expr, k);
           });
           pendingSliderSteps = steps;
           renderSidebar();
@@ -2289,18 +2323,70 @@
       return { names, warnings };
     }
 
+    function usableOutputNames() {
+      // -> { names: [name|null per output], warnings }. Like sensor names: an output's name can be
+      // used in other output formulas if it is a valid identifier, not reserved, not a parameter
+      // or usable sensor name, and not shared with another output. Otherwise it is a label only.
+      const taken = new Set([...config.params.map(p => p.name), ...usableSensorNames().names.filter(Boolean)]);
+      const counts = new Map();
+      config.outputs.forEach(o => { const n = (o.name || '').trim(); if (n) counts.set(n, (counts.get(n) || 0) + 1); });
+      const warnings = new Map();
+      const names = config.outputs.map((o, i) => {
+        const n = (o.name || '').trim();
+        if (!n) return null;
+        const why = nameProblem(n) || (taken.has(n) ? `'${n}' is also a parameter or sensor name`
+                  : counts.get(n) > 1 ? `another output is also named '${n}'` : null);
+        if (why) { warnings.set(`outputs.${i}.name`, `Label only — other outputs can't use it: ${why}.`); return null; }
+        return n;
+      });
+      return { names, warnings };
+    }
+
+    function outputPlan() {
+      // Dependency order of the outputs (an output may use other outputs by name, in any order).
+      // -> { order: [index…] (each after the outputs it uses), deps: [[index…]…], errors: Map }.
+      // Outputs on a circular chain are left out of `order` and get an error.
+      const { names } = usableOutputNames();
+      const byName = new Map();
+      names.forEach((n, i) => { if (n) byName.set(n, i); });
+      const deps = config.outputs.map(o => {
+        const c = compileExpr(o.expr ?? '');
+        return c.error ? [] : [...c.vars].filter(v => byName.has(v)).map(v => byName.get(v));
+      });
+      const errors = new Map(), order = [], mark = new Array(deps.length).fill(0);   // 0 new, 1 visiting, 2 done
+      const visit = (i, path) => {
+        if (mark[i] === 2) return true;
+        if (mark[i] === 1) {
+          const loop = [...path.slice(path.indexOf(i)), i].map(k => names[k]).join(' → ');
+          path.slice(path.indexOf(i)).forEach(k => errors.set(`outputs.${k}.expr`, `circular reference: ${loop}`));
+          return false;
+        }
+        mark[i] = 1;
+        const ok = deps[i].every(d => visit(d, [...path, i]));
+        mark[i] = 2;
+        // An output that merely uses one on a loop is still evaluated (it reports that use).
+        if (!errors.has(`outputs.${i}.expr`)) order.push(i);
+        return ok;
+      };
+      deps.forEach((_, i) => visit(i, []));
+      return { order, deps, errors };
+    }
+
     function outputProblems() {
-      // Validate output formulas without a sweep: syntax + every name must exist.
+      // Validate output formulas without a sweep: syntax, every name must exist, no circular use.
       const errors = new Map();
       const known = new Set(Object.keys(state.params));
       config.sensors.forEach((_, i) => known.add(`S${i}`));
+      config.dofs.forEach((_, k) => known.add(`dof${dofLabel(k)}`));
       usableSensorNames().names.forEach(n => { if (n) known.add(n); });
+      usableOutputNames().names.forEach(n => { if (n) known.add(n); });
       config.outputs.forEach((o, i) => {
         const c = compileExpr(o.expr ?? '');
         if (c.error) { errors.set(`outputs.${i}.expr`, c.error); return; }
         const unknown = [...c.vars].filter(v => !known.has(v));
         if (unknown.length) errors.set(`outputs.${i}.expr`, `unknown name '${unknown[0]}'`);
       });
+      outputPlan().errors.forEach((msg, path) => { if (!errors.has(path)) errors.set(path, msg); });
       return errors;
     }
 
@@ -2309,7 +2395,7 @@
       // failing fields red with the reason. Runs after each edit WITHOUT re-rendering, so the
       // field being typed in keeps focus.
       const outErrs = outputProblems();
-      const { warnings } = usableSensorNames();
+      const warnings = new Map([...usableSensorNames().warnings, ...usableOutputNames().warnings]);
       document.querySelectorAll('#sidebar input[data-path]').forEach(el => {
         const path = el.dataset.path;
         const err  = resolveErrors.get(path) || outErrs.get(path);
@@ -2352,6 +2438,8 @@
         const prm  = Object.keys(state.params);
         vars.innerHTML = `Variables: ${sens.length ? escHtml(sens.join(', ')) + ' [mT]' : '<em>no sensors yet</em>'}`
           + (prm.length ? `; parameters ${escHtml(prm.join(', '))}` : '')
+          + `; DOF values ${escHtml(state.dofs.map((_, k) => `dof${dofLabel(k)}`).join(', '))} [mm, ° or parameter value]`
+          + (() => { const o = usableOutputNames().names.filter(Boolean); return o.length ? `; outputs ${escHtml(o.join(', '))}` : ''; })()
           + '. Trig in degrees.';
       }
     }
@@ -2979,28 +3067,48 @@
       // Evaluate every output formula at every step of a finished sweep.
       // -> [{ name, unit, yaxis, values: Float64Array | null, error }]. A step where the formula
       // is undefined (sqrt of a negative, division by 0) is NaN: a gap in the plot, empty in CSV.
-      // Only outputs ticked for this sweep's DOF; `index` keeps each output's colour/name stable.
+      // Only outputs ticked for this sweep's DOF are returned; `index` keeps each output's
+      // colour/name stable. Outputs are computed in dependency order (outputPlan), all of them, so
+      // an output may use another one that is not shown in this sweep; the value it sees is the
+      // other output's final one (after unwrap).
       const { names } = usableSensorNames();
-      return config.outputs.map((o, index) => ({ o, index }))
-        .filter(({ o }) => (o.dofs || []).includes(sweep.dofIndex))
-        .map(({ o, index }) => {
+      const outNames = usableOutputNames().names;
+      const plan = outputPlan();
+      const scopes = Array.from({ length: sweep.n }, (_, i) => {
+        const scope = Object.create(sweep.paramScopes[i] || null);
+        (sweep.dofHeld || []).forEach((v, k) => { scope[`dof${dofLabel(k)}`] = v === null ? sweep.xs[i] : v; });
+        sweep.results.forEach((arr, si) => {
+          scope[`S${si}`] = arr[i];
+          if (names[si]) scope[names[si]] = arr[i];
+        });
+        return scope;
+      });
+      const computed = new Map();   // output index -> { values, error }
+      const evalOne = index => {
+        const o = config.outputs[index];
         const c = compileExpr(o.expr ?? '');
-        if (c.error) return { ...o, index, values: null, error: c.error };
+        if (c.error) return { values: null, error: c.error };
+        const bad = plan.deps[index].find(d => !computed.get(d)?.values);
+        if (bad !== undefined) return { values: null, error: `uses output '${outNames[bad]}', which has an error` };
         const vals = new Float64Array(sweep.n);
         let firstErr = null, any = false;
         for (let i = 0; i < sweep.n; i++) {
-          const scope = Object.create(sweep.paramScopes[i] || null);
-          sweep.results.forEach((arr, si) => {
-            scope[`S${si}`] = arr[i];
-            if (names[si]) scope[names[si]] = arr[i];
-          });
-          const r = evalExpr(o.expr, scope);
+          const r = evalExpr(o.expr, scopes[i]);
           if (r.error) { vals[i] = NaN; if (!firstErr) firstErr = r.error; }
           else { vals[i] = r.value; any = true; }
         }
-        if (!any) return { ...o, index, values: null, error: firstErr };
-        return { ...o, index, values: o.unwrap ? unwrapDeg(vals) : vals, error: null };
+        if (!any) return { values: null, error: firstErr };
+        return { values: o.unwrap ? unwrapDeg(vals) : vals, error: null };
+      };
+      plan.order.forEach(index => {
+        const res = evalOne(index);
+        computed.set(index, res);
+        if (res.values && outNames[index]) scopes.forEach((sc, i) => { sc[outNames[index]] = res.values[i]; });
       });
+      return config.outputs.map((o, index) => ({ o, index }))
+        .filter(({ o }) => (o.dofs || []).includes(sweep.dofIndex))
+        .map(({ o, index }) => ({ ...o, index,
+          ...(computed.get(index) || { values: null, error: plan.errors.get(`outputs.${index}.expr`) || 'not evaluated' }) }));
     }
 
     function outputLabel(o, i) {
@@ -3061,7 +3169,7 @@
         gen.forEach(t => out.push({
           x: t.x, y: t.y, mode: 'lines', yaxis: t.yaxis || 'y', opacity,
           line: { color: t.line.color, width: 1, dash: t.line.dash },
-          showlegend: false, hoverinfo: 'skip'
+          showlegend: false, hoverinfo: 'skip', meta: t.name   // meta: the signal, for zoom hiding
         }));
       });
       return out;
@@ -3115,12 +3223,34 @@
     // One shared overlay; zoomedDof = the DOF it shows, or null when closed. Box-zoom/pan inside
     // it are its own (the small panel is untouched); any redraw of the panel redraws it too.
     let zoomedDof = null;
+    // Signals (trace names) hidden in the enlarged view by its checkboxes. View state only: the
+    // small panel, exports and configs are unaffected; reset each time the view is opened.
+    const zoomHidden = new Set();
+
+    function renderZoomTraceList() {
+      // One checkbox per signal of the latest sweep (or of the newest dimmed one if outdated).
+      const h = plotHist(zoomedDof);
+      const src = h.live || h.ghosts[h.ghosts.length - 1] || [];
+      document.getElementById('zoom-traces').innerHTML = src.map(t => {
+        const on = !zoomHidden.has(t.name);
+        return `<label class="zoom-trace${on ? '' : ' off'}">
+          <input type="checkbox" data-trace="${escAttr(t.name)}" ${on ? 'checked' : ''}>
+          <span class="swatch${t.line.dash ? ' dash' : ''}" style="border-top-color:${t.line.color}"></span>${escHtml(t.name)}
+        </label>`;
+      }).join('');
+    }
 
     function renderPlotZoom() {
       const el = document.getElementById('zoom-plot');
       const fig = zoomedDof === null ? null : plotFigure(zoomedDof, true);
       if (!fig) { closePlotZoom(); return; }
       document.getElementById('zoom-label').textContent = dofTooltip(zoomedDof).replace(':', ' —');
+      renderZoomTraceList();
+      fig.traces = fig.traces.map(t => {
+        const name = t.name ?? t.meta;
+        if (!zoomHidden.has(name)) return t;
+        return { ...t, visible: t.showlegend === false ? false : 'legendonly' };   // ghosts vanish, legend greys out
+      });
       Plotly.react(el, fig.traces, fig.layout, {
         responsive: true, displaylogo: false,
         modeBarButtonsToRemove: ['select2d', 'lasso2d'],
@@ -3131,9 +3261,20 @@
     function openPlotZoom(i) {
       if (!plotFigure(i, true)) return;
       zoomedDof = i;
+      zoomHidden.clear();
       document.getElementById('plot-zoom').hidden = false;   // visible first, so Plotly sizes to the frame
       renderPlotZoom();
+      // A legend click toggles the same checkbox state (instead of Plotly's own, which the next
+      // redraw would forget); double-click isolation is disabled for the same reason.
+      const el = document.getElementById('zoom-plot');
+      el.on('plotly_legendclick', ev => { toggleZoomTrace(ev.data[ev.curveNumber].name); return false; });
+      el.on('plotly_legenddoubleclick', () => false);
       document.getElementById('zoom-close').focus();
+    }
+
+    function toggleZoomTrace(name) {
+      if (zoomHidden.has(name)) zoomHidden.delete(name); else zoomHidden.add(name);
+      renderPlotZoom();
     }
 
     function closePlotZoom() {
@@ -3385,6 +3526,9 @@
     });
 
     document.getElementById('zoom-close').addEventListener('click', closePlotZoom);
+    document.getElementById('zoom-traces').addEventListener('change', e => {
+      if (e.target.dataset.trace !== undefined) toggleZoomTrace(e.target.dataset.trace);
+    });
     document.getElementById('plot-zoom').addEventListener('click', e => {
       if (e.target.id === 'plot-zoom') closePlotZoom();      // backdrop, not the frame
     });

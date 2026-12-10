@@ -152,7 +152,7 @@ outer_d/2 + 1        -pitch/2        gap + 0.5        sqrt(a^2 + b^2)
   atan2(y, x)` return degrees.
 - `steps` and `polePairs` must evaluate to whole numbers.
 - Parameter names: letters, digits and `_`, not starting with a digit; not a function name, `pi`, or
-  `S0`, `S1`… (reserved for sensor values).
+  `S0`, `S1`… (reserved for sensor values), nor `dofA`…`dofD` (reserved for DOF values).
 - Arrow Up/Down still step a field that holds a plain number (Shift = ×10).
 
 Expressions are evaluated by a small built-in parser, not JavaScript `eval`, so a shared config file
@@ -270,8 +270,8 @@ example a differential signal `S0 - S1`, a magnitude `hypot(hx, hy)` or an angle
 
 | Field            | Description                                                                        |
 | ---------------- | ---------------------------------------------------------------------------------- |
-| `name`           | Legend label and CSV column (`out_<name>`)                                          |
-| `expr`           | Formula: `S0`, `S1`… or sensor names (mT), parameters, and the functions above      |
+| `name`           | Legend label, CSV column (`out_<name>`), and the name other outputs use for it      |
+| `expr`           | Formula: `S0`, `S1`… or sensor names (mT), parameters, `dofA`…`dofD`, other outputs, and the functions above |
 | `unit`           | Shown in the legend and on the right-hand axis                                      |
 | `yaxis`          | `left` = the mT axis shared with the sensors; `right` = a secondary axis           |
 | `unwrap`         | Removes ±360° jumps, so an `atan2` angle plots as one continuous line              |
@@ -282,6 +282,27 @@ or the sweep selection redraws the plots **without** re-running the simulation. 
 formula is undefined (e.g. `sqrt` of a negative) is left as a gap in the plot and empty in the CSV.
 A new output is shown in every current sweep, and a newly added DOF shows every existing output —
 untick the sweeps where a formula isn't meaningful (an angle readout in a push sweep, say).
+
+`dofA`, `dofB`… are the DOF values at each step: the swept DOF runs through its range, the others
+keep the value of their slider. They are in mm or degrees, or the parameter's value for a parameter
+DOF. For example, `atan2(hy, hx) - dofA` is the error of an angle readout against the true rotation.
+When a DOF is removed, the later letters move down in every formula (`dofC` → `dofB`), and a
+reference to the removed one becomes an error (`dofB_removed`).
+
+**An output can use other outputs** by name, so a long formula can be split into steps:
+
+| name    | expression                          | unit |
+| ------- | ----------------------------------- | ---- |
+| `psi`   | `atan2(SB_X - SA_X, SB_Y - SA_Y)`   | °    |
+| `theta` | `a1*psi + a3*psi^3`                 | °    |
+
+(`a1`, `a3` are parameters.) The order of the outputs in the list doesn't matter, and the value used
+is the other output's final one — after **unwrap** if that output has it ticked. An output used by
+another is computed even in sweeps where it isn't shown, so you can untick an intermediate step to
+keep it out of the plot and the CSV. A circular use (`psi` using `theta` using `psi`) is shown as an
+error on those formulas. To be usable this way an output name must follow the parameter-name rules
+and not repeat a parameter, a sensor name or another output; otherwise it stays a plain label and its
+field turns amber. The line under the Outputs section lists every name a formula can use.
 
 ---
 
@@ -370,7 +391,10 @@ parameter and re-simulate a few times to compare the variants in one plot.
 **To see a plot larger**, click **⤢** at the right of its toolbar. It opens over about 90 % of the
 window, with bigger text and Plotly's toolbar (box zoom, pan, reset axes, download as PNG). Close it
 with **✕**, **Esc**, or a click outside the frame. It follows the panel: a config change or a new
-sweep updates it as well. Zooming inside it does not affect the small panel.
+sweep updates it as well. Zooming inside it does not affect the small panel. The checkboxes above the
+plot (or a click on a legend entry) hide or show each signal in this view only — its dimmed earlier
+results too — and the axes rescale to what is visible; they all come back each time the view is
+opened.
 
 ---
 
