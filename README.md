@@ -301,6 +301,11 @@ fixtures stay put while that DOF is swept. A newly added fixture is checked for 
 by default, and a newly added DOF drives **all** existing fixtures by default. In a config file this
 is stored as a `fixtures` array of fixture indices on each DOF (e.g. `"fixtures": [0]`).
 
+Each DOF can also have an optional **Description** (up to 60 characters, e.g. *Vertical magnet
+travel*; stored as `"description"`). It is shown, shortened if needed, under the DOF's section title
+and next to its slider label; hover the label, the section title or the **Simulate** button to read
+it in full. Editing it does not clear the plots.
+
 Each DOF has five types:
 
 | Type                | Description                                                               |

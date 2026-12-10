@@ -351,6 +351,19 @@
     .dof-fixture-item input { margin: 0; }
     /* Remove-DOF button tucked to the right edge of the section summary. */
     .dof-remove { float: right; }
+    /* Optional DOF description: one truncated line under the summary / next to the slider label;
+       the full text is in the tooltip. */
+    .dof-summary-desc {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: normal;
+      color: var(--pico-muted-color);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding-left: 1.1rem;
+    }
+    .dof-summary-desc:empty { display: none; }
 
     .xyz-row, .axis-row, .scalar-row {
       display: grid;
@@ -476,11 +489,19 @@
       font-size: 0.78rem;
     }
     .dof-slider-row > span:first-child {
-      width: 46px;
+      min-width: 46px;
+      max-width: 15em;
       font-weight: 600;
       color: #eee;
       flex-shrink: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
+    /* Once any DOF has a description, every label gets the same width so the sliders line up. */
+    #dof-sliders.has-desc .dof-slider-row > span:first-child { width: 13em; }
+    .dof-slider-row .dof-desc { font-weight: normal; color: #aaa; margin-left: 0.4em; }
+    .dof-slider-row .dof-desc:empty { display: none; }
     .dof-slider-row input[type="range"] {
       flex: 1;
       margin: 0;
@@ -716,6 +737,17 @@
     }
     const MAX_DOFS = 4;
     function dofLabel(i) { return String.fromCharCode(65 + i); }   // 0->A, 1->B, ...
+    // Optional free-text `description` of a DOF ("Vertical magnet travel"): shown truncated next to
+    // its label (sidebar summary, slider) and in full in tooltips. Cosmetic: editing it keeps plots.
+    const DOF_DESC_MAX = 60;
+    function dofDescription(i) {
+      const d = config.dofs[i];
+      return d && typeof d.description === 'string' ? d.description.trim() : '';
+    }
+    function dofTooltip(i) {
+      const desc = dofDescription(i);
+      return desc ? `DOF ${dofLabel(i)}: ${desc}` : `DOF ${dofLabel(i)}`;
+    }
 
     // Per-sensor identity color, shared by the sidebar swatch, the 3D loop, and the plot trace.
     // Declared here (not in the Plotly section) because the sidebar and Three.js builders both
@@ -1820,6 +1852,10 @@
           ${numInput(`${key}.steps`, dof.steps, 1)}
         </label>`;
 
+      const descRow = `<div class="sub-label">Description — optional</div>
+        <input type="text" class="dof-desc-input" data-path="${key}.description" value="${escAttr(dof.description || '')}"
+               maxlength="${DOF_DESC_MAX}" placeholder="e.g. Vertical magnet travel" autocomplete="off">`;
+
       let body;
       if (isParam) {
         // A parameter DOF moves nothing directly: its slider sets the parameter's value, and
@@ -1831,7 +1867,8 @@
           ...names.map(n => `<option value="${escAttr(n)}" ${dof.param === n ? 'selected' : ''}>${escHtml(n)}</option>`),
           missing ? `<option value="${escAttr(dof.param)}" selected>${escHtml(dof.param)} (missing)</option>` : ''
         ].join('');
-        body = `${typeSelect}
+        body = `${descRow}
+          ${typeSelect}
           <div class="sub-label">Parameter</div>
           <select data-dof-param="${i}">${opts}</select>
           ${names.length ? '' : '<p class="hint">Add a parameter first (Parameters section).</p>'}
@@ -1847,7 +1884,8 @@
         const axisPositionRow = isRot ? `
           <div class="sub-label">Axis position — ${frame} (mm)</div>
           ${xyzRow(key, dof, 'px', 'py', 'pz')}` : '';
-        body = `<div class="sub-label">Drives fixtures</div>
+        body = `${descRow}
+          <div class="sub-label">Drives fixtures</div>
           <div class="dof-fixture-list">${fixtureChecklist}</div>
           ${typeSelect}
           ${axisPositionRow}
@@ -1856,7 +1894,7 @@
           ${rangeRows(isRot ? 'deg' : 'mm')}`;
       }
       return `<details id="det-dof-${i}" open>
-        <summary>DOF ${label} — ${DOF_TYPE_LABELS[dof.type] || dof.type}${isParam && dof.param ? ` (${escHtml(dof.param)})` : ''}${removeBtn}</summary>
+        <summary title="${escAttr(dofTooltip(i))}">DOF ${label} — ${DOF_TYPE_LABELS[dof.type] || dof.type}${isParam && dof.param ? ` (${escHtml(dof.param)})` : ''}${removeBtn}<span class="dof-summary-desc">${escHtml(dofDescription(i))}</span></summary>
         ${body}
       </details>`;
     }
@@ -1971,7 +2009,7 @@
     // Edits that change only labels or how results are DISPLAYED. They re-resolve and redraw
     // but must not clear the plots: renaming a sensor or editing an output formula should
     // update the existing sweep, not throw it away.
-    const COSMETIC_PATH = /^(fixtures\.\d+\.name|sensors\.\d+\.name|params\.\d+\.description|outputs\.)/;
+    const COSMETIC_PATH = /^(fixtures\.\d+\.name|sensors\.\d+\.name|params\.\d+\.description|dofs\.\d+\.description|outputs\.)/;
 
     function notifyCosmeticChange() {
       recompute();          // names are copied into state (fixture/sensor names -> tooltips)
@@ -2002,6 +2040,8 @@
             const span = document.querySelector(`#det-fixture-${m[1]} .fixture-summary-name`);
             if (span) span.textContent = t.value || `Fixture ${m[1]}`;
           }
+          const md = path.match(/^dofs\.(\d+)\.description$/);
+          if (md) showDofDescription(+md[1]);
           if (COSMETIC_PATH.test(path)) notifyCosmeticChange();
           else                          notifyConfigChange();
         });
@@ -2358,11 +2398,13 @@
 
       document.getElementById('dof-sliders').innerHTML = state.dofs.map((d, i) => `
         <div class="dof-slider-row">
-          <span>DOF ${dofLabel(i)}</span>
+          <span id="slider-${i}-label" title="${escAttr(dofTooltip(i))}">DOF ${dofLabel(i)}<span class="dof-desc">${escHtml(dofDescription(i))}</span></span>
           <input type="range" id="slider-${i}" min="0" max="${d.steps}" value="${prev[i] ?? 0}" step="1">
           <span id="slider-${i}-val">${prev[i] ?? 0}</span>
           <span id="slider-${i}-phys" class="slider-phys"></span>
         </div>`).join('');
+
+      markSliderDescriptions();
 
       closePlotZoom();
       const plots = document.getElementById('plots');
@@ -3078,7 +3120,7 @@
       const el = document.getElementById('zoom-plot');
       const fig = zoomedDof === null ? null : plotFigure(zoomedDof, true);
       if (!fig) { closePlotZoom(); return; }
-      document.getElementById('zoom-label').textContent = `DOF ${dofLabel(zoomedDof)}`;
+      document.getElementById('zoom-label').textContent = dofTooltip(zoomedDof).replace(':', ' —');
       Plotly.react(el, fig.traces, fig.layout, {
         responsive: true, displaylogo: false,
         modeBarButtonsToRemove: ['select2d', 'lasso2d'],
@@ -3258,6 +3300,22 @@
       return null;
     }
 
+    // Refresh every place that shows DOF i's description (called while its field is typed in,
+    // since a cosmetic edit re-renders neither the sidebar nor the sliders).
+    function markSliderDescriptions() {
+      document.getElementById('dof-sliders').classList.toggle('has-desc', state.dofs.some((_, k) => dofDescription(k)));
+    }
+    function showDofDescription(i) {
+      const desc = dofDescription(i), tip = dofTooltip(i);
+      const sum = document.querySelector(`#det-dof-${i} > summary`);
+      if (sum) { sum.title = tip; sum.querySelector('.dof-summary-desc').textContent = desc; }
+      const lab = document.getElementById(`slider-${i}-label`);
+      if (lab) { lab.title = tip; lab.querySelector('.dof-desc').textContent = desc; }
+      markSliderDescriptions();
+      if (zoomedDof === i) document.getElementById('zoom-label').textContent = tip.replace(':', ' —');
+      updateSimControls();
+    }
+
     function updateSimControls() {
       // Enable/disable each Simulate button and explain why when it's blocked.
       // Only writes the status span when blocked, so a successful sweep's
@@ -3267,7 +3325,7 @@
         const btn    = document.getElementById(`simulate-${i}`);
         if (!btn) return;
         btn.disabled = reason !== null;
-        btn.title    = reason || '';
+        btn.title    = reason || (dofDescription(i) ? dofTooltip(i) : '');
         if (reason !== null) {
           document.getElementById(`status-${i}`).textContent = reason;
         }
