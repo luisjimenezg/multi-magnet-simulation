@@ -787,6 +787,17 @@
       --pico-contrast-hover: #000;
     }
 
+    /* Range sliders: Pico paints an idle thumb in the secondary colour (pale grey in the light
+       theme, so it looked disabled until focused). Accent colour always; darker while dragged. */
+    :root[data-theme="dark"], :root[data-theme="light"] {
+      --pico-range-border-color: var(--app-border-strong);
+      --pico-range-active-border-color: var(--app-border-strong);
+      --pico-range-focus-border-color: var(--app-accent);
+      --pico-range-thumb-border-color: var(--app-surface);
+      --pico-range-thumb-color: var(--pico-primary-background);
+      --pico-range-thumb-active-color: var(--pico-primary-hover-background);
+    }
+
     /* ================================================================== */
     /* Design layer: sidebar header, flat sections, cards, controls.        */
     /* ================================================================== */
