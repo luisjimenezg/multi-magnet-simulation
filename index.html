@@ -3338,7 +3338,7 @@
     // SECTION: Three.js scene
     // ================================================================
 
-    let renderer, camera, controls, scene, fixtureGroups, sensorGroup, axesScene, axesCamera;
+    let renderer, camera, controls, scene, fixtureGroups, sensorGroup, axesScene, axesCamera, axesRig;
 
     // Shared materials — created once after THREE is available
     const matPole    = new THREE.MeshLambertMaterial({ vertexColors: true });   // axial/diametric (per-vertex)
@@ -3429,17 +3429,21 @@
 
       buildGrids();
 
-      // Corner axes gizmo (separate scene rendered in a small viewport overlay)
+      // Corner axes gizmo (separate scene rendered in a small viewport overlay). It is drawn
+      // through the main camera, as an object on the ray behind that corner (see animate), so
+      // its arms point along the grid lines there: in perspective a direction looks different
+      // in different parts of the picture, and a gizmo drawn as seen from the view's centre
+      // disagreed with the grid around it, more so after panning.
       axesScene = new THREE.Scene();
+      axesRig = new THREE.Group();
+      axesScene.add(axesRig);
       const axHelper = new THREE.AxesHelper(1.2);
       axHelper.material.depthTest = false;
-      axesScene.add(axHelper);
-      const lx = makeAxisLabel('X', '#ff4444'); lx.position.set(1.75, 0, 0);    axesScene.add(lx);
-      const ly = makeAxisLabel('Y', '#44ff44'); ly.position.set(0,    1.75, 0); axesScene.add(ly);
-      const lz = makeAxisLabel('Z', '#4488ff'); lz.position.set(0,    0, 1.75); axesScene.add(lz);
-      // Orthographic: the gizmo shows the view's orientation only, without perspective skew.
-      axesCamera = new THREE.OrthographicCamera(-2.1, 2.1, 2.1, -2.1, 0.1, 20);
-      axesCamera.up.set(0, 0, 1);
+      axesRig.add(axHelper);
+      const lx = makeAxisLabel('X', '#ff4444'); lx.position.set(1.75, 0, 0);    axesRig.add(lx);
+      const ly = makeAxisLabel('Y', '#44ff44'); ly.position.set(0,    1.75, 0); axesRig.add(ly);
+      const lz = makeAxisLabel('Z', '#4488ff'); lz.position.set(0,    0, 1.75); axesRig.add(lz);
+      axesCamera = new THREE.PerspectiveCamera();
 
       fixtureGroups = [];          // one THREE.Group per fixture, (re)built in rebuildScene
       sensorGroup   = new THREE.Group();
@@ -4097,6 +4101,7 @@
 
     const _gizmoVec = new THREE.Vector3();
     const _viewSize = new THREE.Vector2();
+    const _gizmoTmp = new THREE.Vector3();
 
     function animate() {
       requestAnimationFrame(animate);
@@ -4113,11 +4118,20 @@
       renderer.setViewport(0, 0, _viewSize.x, _viewSize.y);
       renderer.render(scene, camera);
 
-      // Corner gizmo — bottom-left overlay
-      const gSize = 120;
-      _gizmoVec.copy(camera.position).sub(controls.target).normalize().multiplyScalar(5);
-      axesCamera.position.copy(_gizmoVec);
-      axesCamera.lookAt(0, 0, 0);
+      // Corner gizmo — bottom-left overlay. Same camera as the main view, restricted to the
+      // corner square (setViewOffset); the rig sits on the ray through the square's centre,
+      // scaled with its distance so it keeps the same size on screen.
+      const gSize = 120, gPad = 10, W = _viewSize.x, H = _viewSize.y;
+      axesCamera.copy(camera);
+      axesCamera.setViewOffset(W, H, gPad, H - gPad - gSize, gSize, gSize);
+      axesCamera.updateProjectionMatrix();
+      const cx = (gPad + gSize / 2) / W * 2 - 1, cy = (gPad + gSize / 2) / H * 2 - 1;
+      _gizmoVec.set(cx, cy, 0.5).unproject(camera).sub(camera.position).normalize();
+      const D = 10;
+      axesRig.position.copy(camera.position).addScaledVector(_gizmoVec, D);
+      // Visible height at distance D through the square, divided by the rig's extent (≈ 4.4).
+      const along = D * _gizmoVec.dot(camera.getWorldDirection(_gizmoTmp));
+      axesRig.scale.setScalar(2 * along * Math.tan(camera.fov * Math.PI / 360) * gSize / H / 4.4);
       renderer.autoClear = false;
       renderer.clearDepth();
       renderer.setScissorTest(true);
