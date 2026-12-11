@@ -3816,6 +3816,7 @@
     let guideGroup = null;
     let focusGuide = null, sliderGuide = null;
     let dotTexture = null;
+    let guideScale = { key: null, sz: 20 };
 
     function guideFromPath(path) {
       // data-path of a sidebar field -> guide descriptor (null = nothing to show).
@@ -3912,10 +3913,16 @@
       fixtureGroups.forEach(gr => gr.updateMatrixWorld(true));
 
       // Sizes follow the scene's extent, so guides look the same for a 5 mm or a 200 mm design.
-      const box = new THREE.Box3();
-      fixtureGroups.forEach(gr => box.expandByObject(gr));
-      box.expandByObject(sensorGroup);
-      const sz = box.isEmpty() ? 20 : Math.max(10, box.getSize(new V()).length() / 2);
+      // The extent is measured once per guide and config: moving a slider changes the scene's
+      // bounding box, and guides that grow and shrink while dragging look wrong.
+      const scaleKey = JSON.stringify(g) + '|' + configGeneration;
+      if (guideScale.key !== scaleKey) {
+        const box = new THREE.Box3();
+        fixtureGroups.forEach(gr => box.expandByObject(gr));
+        box.expandByObject(sensorGroup);
+        guideScale = { key: scaleKey, sz: box.isEmpty() ? 20 : Math.max(10, box.getSize(new V()).length() / 2) };
+      }
+      const sz = guideScale.sz;
       const dash = sz * 0.035;
 
       const add = o => { o.renderOrder = 1000; guideGroup.add(o); return o; };
@@ -4043,28 +4050,21 @@
             const u = u0.clone().transformDirection(A);
             if (isRot) {
               // The rotation axis (dashed, long) through the axis position (dot), plus a small
-              // arc showing the direction of increasing angle. One per distinct axis.
+              // ring around the axis, level with the driven magnets, whose arrowhead shows the
+              // direction of increasing angle. One per distinct axis; nothing here depends on
+              // the slider, so it holds still while the magnets turn.
               const P = new V(d.px ?? 0, d.py ?? 0, d.pz ?? 0).applyMatrix4(A);
               const key = [...P.toArray(), ...u.toArray()].map(v => v.toFixed(4)).join();
               if (!seen.has(key)) {
                 seen.add(key);
-                axisLine(P, u, sz * 1.1);
+                const Mf = fixtureWorldMatrix(fi, S);
+                const hs = f.magnets.map(m => new V().setFromMatrixPosition(Mf.clone().multiply(magnetLocalToFixture(m))).sub(P).dot(u));
+                const h = hs.length ? hs.reduce((a, b) => a + b, 0) / hs.length : 0;
+                const Cn = P.clone().addScaledVector(u, h);
+                axisLine(P.clone().addScaledVector(u, h / 2), u, sz * 1.1 + Math.abs(h) / 2);
                 dot(P);
-                // Arc around the driven magnets, at their height along the axis: the DOF's range
-                // (from -> to, arrowhead = increasing), with a dot at the current angle.
-                let r = sz * 0.12, h = 0, nm = 0;
-                (fixtureGroups[fi]?.children || []).forEach(obj => {
-                  const bb = new THREE.Box3().setFromObject(obj), c = bb.getCenter(new V());
-                  const along = c.clone().sub(P).dot(u);
-                  const radial = c.clone().sub(P).addScaledVector(u, -along).length();
-                  r = Math.max(r, (radial + bb.getSize(new V()).length() / 2) * 1.15);
-                  h += along; nm++;
-                });
-                const Cn = P.clone().addScaledVector(u, nm ? h / nm : 0);
-                const span = d.to - d.from, cur = (S[g.k] / N) * span;
-                const ref = perp(u);
-                angleArc(Cn, u, Math.abs(span) < 1e-9 ? 0 : Math.sign(span) * Math.max(30, Math.min(330, Math.abs(span))), r);
-                if (Math.abs(span) > 1e-9) dot(Cn.clone().addScaledVector(ref.clone().applyAxisAngle(u, Math.max(-330, Math.min(330, cur)) * Math.PI / 180), r));
+                const span = d.to - d.from;
+                if (Math.abs(span) > 1e-9) angleArc(Cn, u, Math.sign(span) * 320, sz * 0.1);
               }
             }
           }
