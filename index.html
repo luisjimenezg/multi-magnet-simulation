@@ -3437,7 +3437,8 @@
       const lx = makeAxisLabel('X', '#ff4444'); lx.position.set(1.75, 0, 0);    axesScene.add(lx);
       const ly = makeAxisLabel('Y', '#44ff44'); ly.position.set(0,    1.75, 0); axesScene.add(ly);
       const lz = makeAxisLabel('Z', '#4488ff'); lz.position.set(0,    0, 1.75); axesScene.add(lz);
-      axesCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 10);
+      // Orthographic: the gizmo shows the view's orientation only, without perspective skew.
+      axesCamera = new THREE.OrthographicCamera(-2.1, 2.1, 2.1, -2.1, 0.1, 20);
       axesCamera.up.set(0, 0, 1);
 
       fixtureGroups = [];          // one THREE.Group per fixture, (re)built in rebuildScene
@@ -4095,17 +4096,21 @@
     }
 
     const _gizmoVec = new THREE.Vector3();
+    const _viewSize = new THREE.Vector2();
 
     function animate() {
       requestAnimationFrame(animate);
       controls.update();
 
-      const el = renderer.domElement;
+      // setViewport/setScissor take CSS pixels (three multiplies by the pixel ratio itself);
+      // passing the canvas's device-pixel size drew the scene too large and off-centre on
+      // displays scaled above 100 %, so the grid no longer matched the axes gizmo.
+      renderer.getSize(_viewSize);
 
       // Main scene
       renderer.autoClear = true;
       renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, el.width, el.height);
+      renderer.setViewport(0, 0, _viewSize.x, _viewSize.y);
       renderer.render(scene, camera);
 
       // Corner gizmo — bottom-left overlay
@@ -4120,7 +4125,7 @@
       renderer.setViewport(10, 10, gSize, gSize);
       renderer.render(axesScene, axesCamera);
       renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, el.width, el.height);
+      renderer.setViewport(0, 0, _viewSize.x, _viewSize.y);
       renderer.autoClear = true;
     }
 
