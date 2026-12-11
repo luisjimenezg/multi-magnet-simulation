@@ -2480,7 +2480,7 @@
         const fixtureChecklist = config.fixtures.length
           ? config.fixtures.map((f, fi) => `<label class="dof-fixture-item">
               <input type="checkbox" data-dof-fixture="${i}.${fi}" ${drives.includes(fi) ? 'checked' : ''}>
-              ${escHtml(f.name || `Fixture ${fi}`)}
+              <span data-fixture-name="${fi}">${escHtml(f.name || `Fixture ${fi}`)}</span>
             </label>`).join('')
           : '<span class="empty-msg">No fixtures to drive.</span>';
         const axisPositionRow = isRot ? `
@@ -2810,11 +2810,14 @@
           else if (t.classList.contains('expr-input')) setAtPath(config, path, parseRawInput(t.value));
           else                                         setAtPath(config, path, t.value);   // labels, output formulas
 
-          // Live-update the fixture summary label so the name reflects while typing.
+          // Live-update every label showing this fixture's name (its card title and the DOFs'
+          // "Drives fixtures" checklists): a rename is cosmetic, so the sidebar isn't re-rendered.
           const m = path.match(/^fixtures\.(\d+)\.name$/);
           if (m) {
+            const label = t.value || `Fixture ${m[1]}`;
             const span = document.querySelector(`#det-fixture-${m[1]} .fixture-summary-name`);
-            if (span) span.textContent = t.value || `Fixture ${m[1]}`;
+            if (span) span.textContent = label;
+            document.querySelectorAll(`[data-fixture-name="${m[1]}"]`).forEach(el => { el.textContent = label; });
           }
           const md = path.match(/^dofs\.(\d+)\.name$/);
           if (md) showDofName(+md[1]);
