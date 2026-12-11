@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Multi-Magnet Simulation</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 0 0 0 20z' fill='%23e04848'/%3E%3Cpath d='M12 2a10 10 0 0 1 0 20z' fill='%233a66db'/%3E%3Ccircle cx='12' cy='12' r='3.6' fill='white'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%233a66db'/%3E%3Cpath d='M12 2a10 10 0 0 0 0 20z' fill='%23e04848'/%3E%3Ccircle cx='12' cy='12' r='3.6' fill='white'/%3E%3C/svg%3E" />
   <script>
     // Display preferences, applied before the first paint (no flash): the theme ('auto' follows the
     // system) and the sidebar width. Both live in localStorage; they are not part of any design.
@@ -690,9 +690,9 @@
       --app-ok: #4cc38a;
       --app-warn: #e0b44c;
       --app-danger: #f2555a;
-      --app-viewport: radial-gradient(120% 95% at 50% 28%, #1c2436 0%, #0d1017 72%);
+      --app-viewport: linear-gradient(180deg, #161b26 0%, #10131a 100%);
       --app-plot-bg: #0f1218;
-      --app-overlay: rgba(14, 17, 24, 0.78);
+      --app-overlay: rgba(16, 19, 26, 0.82);
       --app-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
 
       --pico-background-color: var(--app-bg);
@@ -745,9 +745,9 @@
       --app-ok: #17895a;
       --app-warn: #b07d0b;
       --app-danger: #d92d33;
-      --app-viewport: radial-gradient(120% 95% at 50% 28%, #ffffff 0%, #e2e7ee 75%);
+      --app-viewport: linear-gradient(180deg, #f3f5f8 0%, #e9ecf1 100%);
       --app-plot-bg: #ffffff;
-      --app-overlay: rgba(255, 255, 255, 0.82);
+      --app-overlay: rgba(233, 236, 241, 0.88);
       --app-shadow: 0 12px 40px rgba(15, 23, 42, 0.25);
 
       --pico-background-color: var(--app-bg);
@@ -2734,7 +2734,7 @@
       document.getElementById('sidebar').innerHTML = `
         <div class="sidebar-head">
           <div class="brand-row">
-            <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0 0 20z" fill="#e04848"/><path d="M12 2a10 10 0 0 1 0 20z" fill="#3a66db"/><circle class="hole" cx="12" cy="12" r="3.6"/></svg>
+            <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#3a66db"/><path d="M12 2a10 10 0 0 0 0 20z" fill="#e04848"/><circle class="hole" cx="12" cy="12" r="3.6"/></svg>
             <span class="brand-name"><strong>Magnet Sim</strong><small>Magnetic field · Hall sensors</small></span>
             ${themeButtonHTML()}
             <button type="button" class="help-btn" data-help="start" title="Help: how to use this tool" aria-label="Help: how to use this tool">?</button>
@@ -3401,10 +3401,16 @@
       controls.dampingFactor = 0.05;
 
       scene = new THREE.Scene();
-      scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-      const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-      sun.position.set(40, 80, 40);
-      scene.add(sun);
+      // Lighting with clear contrast between faces (top / sides / front), so edges and the N/S
+      // boundary read correctly where it wraps around a corner. Sky-ground hemisphere light plus a
+      // key light from above the default view and a weaker fill from the opposite side.
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6172, 1.1));
+      const key = new THREE.DirectionalLight(0xffffff, 1.5);
+      key.position.set(30, -60, 90);
+      scene.add(key);
+      const fill = new THREE.DirectionalLight(0xffffff, 0.45);
+      fill.position.set(-70, 50, 10);
+      scene.add(fill);
 
       buildGrids();
 
