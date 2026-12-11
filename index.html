@@ -3339,6 +3339,11 @@
     // ================================================================
 
     let renderer, camera, controls, scene, fixtureGroups, sensorGroup, axesScene, axesCamera, axesRig;
+    // The 3D view is drawn on demand, not every frame: a page left open otherwise keeps the GPU
+    // busy (~30 % for two idle tabs). Anything that changes what is on screen calls
+    // requestRender(); camera moves (incl. damping) are caught by controls.update() in animate.
+    var needsRender = true;
+    function requestRender() { needsRender = true; }
 
     // Shared materials — created once after THREE is available
     const matPole    = new THREE.MeshLambertMaterial({ vertexColors: true });   // axial/diametric (per-vertex)
@@ -3394,6 +3399,7 @@
       for (const g of [gridSecondary, gridPrimary]) { g.material.depthWrite = false; g.renderOrder = -1; }
       gridGroup.add(gridSecondary, gridPrimary);
       scene.add(gridGroup);
+      requestRender();
     }
 
     function initThreeScene() {
@@ -3460,7 +3466,7 @@
       let _hoveredArrow = null;
 
       function clearArrowHighlight() {
-        if (_hoveredArrow) { _hoveredArrow.setColor(themeColors().arrow); _hoveredArrow = null; }
+        if (_hoveredArrow) { _hoveredArrow.setColor(themeColors().arrow); _hoveredArrow = null; requestRender(); }
       }
 
       renderer.domElement.addEventListener('mousemove', e => {
@@ -3481,7 +3487,7 @@
           const arrow = hit.userData.arrowHelper ?? null;
           if (arrow !== _hoveredArrow) {
             clearArrowHighlight();
-            if (arrow) { arrow.setColor(themeColors().arrowHover); _hoveredArrow = arrow; }
+            if (arrow) { arrow.setColor(themeColors().arrowHover); _hoveredArrow = arrow; requestRender(); }
           }
         } else {
           tooltipEl.style.display = 'none';
@@ -3497,6 +3503,7 @@
     function resizeRenderer() {
       const el = document.getElementById('viewport');
       renderer.setSize(el.clientWidth, el.clientHeight, false);
+      requestRender();
       camera.aspect = el.clientWidth / el.clientHeight;
       camera.updateProjectionMatrix();
     }
@@ -3906,6 +3913,7 @@
       }
       guideGroup = new THREE.Group();
       scene.add(guideGroup);
+      requestRender();       // every rebuild, pose change and theme change comes through here
       const g = sliderGuide || focusGuide;
       if (!g) return;
       try { buildGuide(g); } catch (e) { console.warn('[guides]', e); }
@@ -4105,12 +4113,14 @@
     let gizmoLift = 0;   // height of the DOF slider strip over the canvas (CSS px)
     {
       const strip = document.getElementById('dof-sliders');
-      if (strip && 'ResizeObserver' in window) new ResizeObserver(() => { gizmoLift = strip.offsetHeight; }).observe(strip);
+      if (strip && 'ResizeObserver' in window) new ResizeObserver(() => { gizmoLift = strip.offsetHeight; requestRender(); }).observe(strip);
     }
 
     function animate() {
       requestAnimationFrame(animate);
-      controls.update();
+      // update() is true while the camera moves (user input or damping still settling).
+      if (!controls.update() && !needsRender) return;
+      needsRender = false;
 
       // setViewport/setScissor take CSS pixels (three multiplies by the pixel ratio itself);
       // passing the canvas's device-pixel size drew the scene too large and off-centre on
