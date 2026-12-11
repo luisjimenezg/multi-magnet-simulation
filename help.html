@@ -91,6 +91,14 @@ axes.</p>
   <li><strong>3D view (top right)</strong> — magnets are drawn red (north) and blue (south); sensors are
       an amber arrow (sensitive axis) with a ring in the sensor's colour. Drag to orbit, right-drag to pan, scroll to zoom.
       Hover a magnet or sensor to see its name.</li>
+  <li><strong>Guides</strong> — while you edit a position, axis or direction in the sidebar, the 3D view
+      shows what it refers to, in violet, dashed and visible through the magnets: a fixture's origin
+      and its X/Y/Z axes; a magnet's outline, centre, rotation axis and angle, or its magnetization
+      arrow; a sensor's position and sensitive axis. A DOF's fields — or hovering / dragging its slider —
+      show its rotation axis with the range as an arc (dot = current angle) and the path each magnet
+      follows over the range (arrowhead = increasing value). Everything is drawn where the simulation
+      uses it, at the current slider positions: a fixture-frame value moves with its fixture, a world
+      value stays put.</li>
   <li><strong>DOF sliders</strong> — one per DOF, over the 3D view: step number and physical value.</li>
   <li><strong>Plot strip (bottom right)</strong> — one panel per DOF. Drag the divider above it to make
       it taller or shorter.</li>

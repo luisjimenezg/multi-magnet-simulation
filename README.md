@@ -118,6 +118,13 @@ The app has three main areas:
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
 
+**Guides** — while a position, axis or direction field has focus, the 3D view draws what it refers to
+(dashed, violet, on top of the magnets): fixture origin + local axes, magnet outline / centre / rotation
+axis and angle / magnetization arrow, sensor position and axis. A DOF's fields, or hovering / dragging its
+slider, show the rotation axis with the range arc and current angle, and each driven magnet's path over
+the range. All are placed with the simulation's own transforms at the current slider positions, so
+fixture-frame values follow their fixture and world values stay fixed.
+
 **Theme** — the round button next to **?** cycles *automatic* ◐ (follows the system's light/dark
 setting), *light* ☀ and *dark* ☾; the 3D view and the plots follow it. The theme and the sidebar width
 are display preferences kept in the browser's `localStorage`, not in design files.

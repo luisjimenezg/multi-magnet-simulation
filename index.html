@@ -2779,6 +2779,7 @@
       updateExprAnnotations();
       updateFileUI();
       refreshJsonEditor();
+      if (typeof refreshFocusGuide === 'function') setTimeout(refreshFocusGuide, 0);
     }
 
     // Edits that change only labels or how results are DISPLAYED. They re-resolve and redraw
@@ -3365,10 +3366,10 @@
     // Colours of the 3D view and the plots for the current theme (see applyTheme).
     function themeColors() {
       return document.documentElement.dataset.theme === 'light'
-        ? { gridCenter: 0x8c98ad, gridMajor: 0xb3bccb, gridMinor: 0xdbe0e8, arrow: 0xc98500, arrowHover: 0x111827,
+        ? { gridCenter: 0x8c98ad, gridMajor: 0xb3bccb, gridMinor: 0xdbe0e8, arrow: 0xc98500, arrowHover: 0x111827, guide: 0x7c3aed,
             paper: '#ffffff', plot: '#ffffff', axis: '#5d6678', grid: '#e7eaf0', zero: '#c9d0da',
             title: '#1b2130', titleOld: '#9aa2b1', font: '#4a5366', hoverBg: '#ffffff', hoverBorder: '#c9d0da' }
-        : { gridCenter: 0x4f6591, gridMajor: 0x2d3a54, gridMinor: 0x192030, arrow: 0xffd84a, arrowHover: 0xffffff,
+        : { gridCenter: 0x4f6591, gridMajor: 0x2d3a54, gridMinor: 0x192030, arrow: 0xffd84a, arrowHover: 0xffffff, guide: 0xc4a5ff,
             paper: '#0f1218', plot: '#0f1218', axis: '#8b95a9', grid: '#20263a', zero: '#364056',
             title: '#dfe4ee', titleOld: '#6b7385', font: '#a7b0c2', hoverBg: '#181c25', hoverBorder: '#364056' };
     }
@@ -3697,20 +3698,43 @@
       return m4;
     }
 
-    function fixtureWorldMatrix(fi, steps, st = state) {
-      // World pose of fixture `fi` in the resolved config `st`. `steps` = one step value per DOF.
-      // Parameter DOFs move nothing here (they act through resolveConfig instead).
+    function fixtureBaseMatrix(fi, st = state) {
+      // base = T(origin) * R(orientation): the fixture's pose before any DOF moves it.
       const fx  = st.fixtures[fi];
       const fo  = fx.origin;
       const ori = fx.orientation;
-
-      // base = T(origin) * R(orientation)
       const result = new THREE.Matrix4().makeTranslation(fo.x, fo.y, fo.z);
       const axLen = Math.hypot(ori.ax, ori.ay, ori.az);
       if (axLen > 1e-10 && Math.abs(ori.angle) > 1e-10) {
         const axis = new THREE.Vector3(ori.ax / axLen, ori.ay / axLen, ori.az / axLen);
         result.multiply(new THREE.Matrix4().makeRotationAxis(axis, ori.angle * Math.PI / 180));
       }
+      return result;
+    }
+
+    function dofFrameMatrix(k, fi, steps, st = state) {
+      // Matrix taking DOF k's own coordinates (its axis position px/py/pz and direction x/y/z)
+      // to world, as that DOF acts on fixture fi in fixtureWorldMatrix: a world DOF is only
+      // affected by the world DOFs applied after it; a local DOF lives in the fixture frame as
+      // moved by the local DOFs before it, then carried by every world DOF.
+      const d = st.dofs[k];
+      const drives = e => e.type !== 'parameter' && e.fixtures.includes(fi);
+      const isWorld = e => e.type.startsWith('world-');
+      const A = new THREE.Matrix4();
+      if (isWorld(d)) {
+        st.dofs.forEach((e, j) => { if (j > k && drives(e) && isWorld(e)) A.premultiply(dofOffsetMatrix(e, steps[j])); });
+        return A;
+      }
+      A.copy(fixtureBaseMatrix(fi, st));
+      st.dofs.forEach((e, j) => { if (j < k && drives(e) && !isWorld(e)) A.multiply(dofOffsetMatrix(e, steps[j])); });
+      st.dofs.forEach((e, j) => { if (drives(e) && isWorld(e)) A.premultiply(dofOffsetMatrix(e, steps[j])); });
+      return A;
+    }
+
+    function fixtureWorldMatrix(fi, steps, st = state) {
+      // World pose of fixture `fi` in the resolved config `st`. `steps` = one step value per DOF.
+      // Parameter DOFs move nothing here (they act through resolveConfig instead).
+      const result = fixtureBaseMatrix(fi, st);
 
       // A DOF acts on this fixture only if its `fixtures` list includes fi.
       // Two passes preserve the original A-then-B order: locals post-multiply the base, then
@@ -3779,6 +3803,295 @@
         fixtureWorldMatrix(fi, steps)
           .decompose(g.position, g.quaternion, g.scale);
       });
+      updateGuides();
+    }
+
+    // ---- Guides: show in the 3D view what the field being edited (or the DOF slider being
+    // moved) refers to — a point, an axis, a direction, a DOF's path. Everything is placed with
+    // the same matrices the simulation uses, at the current slider positions, so a local value
+    // appears attached to its fixture and a world value stays put. Drawn dashed, in a colour of
+    // their own and on top of everything ("x-ray"), so an axis inside a magnet stays visible.
+    // Source: the focused sidebar field (focusGuide) or the hovered / dragged slider (sliderGuide,
+    // which wins while active).
+    let guideGroup = null;
+    let focusGuide = null, sliderGuide = null;
+    let dotTexture = null;
+
+    function guideFromPath(path) {
+      // data-path of a sidebar field -> guide descriptor (null = nothing to show).
+      let m;
+      if ((m = path.match(/^fixtures\.(\d+)\.magnets\.(\d+)\.(\w+)/))) {
+        const part = m[3] === 'position' ? 'position' : m[3] === 'orientation' ? 'orientation'
+                   : ['magDir', 'polarization', 'polAngle', 'polePairs', 'poleSplit'].includes(m[3]) ? 'magnetization' : 'body';
+        return { kind: 'magnet', fi: +m[1], mi: +m[2], part };
+      }
+      if ((m = path.match(/^fixtures\.(\d+)\.(\w+)/)))
+        return { kind: 'fixture', fi: +m[1], part: m[2] === 'orientation' ? 'orientation' : 'origin' };
+      if ((m = path.match(/^dofs\.(\d+)\./)))    return { kind: 'dof', k: +m[1] };
+      if ((m = path.match(/^sensors\.(\d+)\./))) return { kind: 'sensor', si: +m[1] };
+      return null;
+    }
+    function guideFromElement(el) {
+      if (!el || !el.closest || !el.closest('#sidebar')) return null;
+      const d = el.dataset || {};
+      const path = d.path || d.magnetSelect
+        || (d.dofType != null ? `dofs.${d.dofType}.type` : null)
+        || (d.dofFixture ? `dofs.${d.dofFixture.split('.')[0]}.fixtures` : null);
+      return path ? guideFromPath(path) : null;
+    }
+    function refreshFocusGuide() {
+      const g = guideFromElement(document.activeElement);
+      if (JSON.stringify(g) === JSON.stringify(focusGuide)) return;
+      focusGuide = g;
+      updateGuides();
+    }
+    {
+      const sb = document.getElementById('sidebar');
+      sb.addEventListener('focusin', refreshFocusGuide);
+      sb.addEventListener('focusout', () => setTimeout(refreshFocusGuide, 0));
+    }
+
+    // DOF sliders: guide while hovered or dragged, and briefly after keyboard moves.
+    {
+      const box = document.getElementById('dof-sliders');
+      let hover = null, dragging = false, clearTimer = 0;
+      const rowIndex = el => {
+        const input = el?.closest?.('.dof-slider-row')?.querySelector('input[type="range"]');
+        return input ? +input.id.replace('slider-', '') : null;
+      };
+      const show = k => {
+        clearTimeout(clearTimer);
+        if (sliderGuide?.k === k) return;
+        sliderGuide = { kind: 'dof', k };
+        updateGuides();
+      };
+      const scheduleClear = ms => {
+        clearTimeout(clearTimer);
+        clearTimer = setTimeout(() => {
+          if (hover !== null || dragging) return;
+          sliderGuide = null;
+          updateGuides();
+        }, ms);
+      };
+      box.addEventListener('pointerover', e => { const k = rowIndex(e.target); if (k !== null) { hover = k; show(k); } });
+      box.addEventListener('pointerout', e => {
+        if (rowIndex(e.relatedTarget) !== null) return;
+        hover = null;
+        scheduleClear(700);
+      });
+      box.addEventListener('pointerdown', e => { if (e.target.type === 'range') dragging = true; });
+      document.addEventListener('pointerup', () => { if (dragging) { dragging = false; scheduleClear(700); } });
+      box.addEventListener('input', e => {
+        const k = rowIndex(e.target);
+        if (k === null) return;
+        show(k);
+        if (hover === null && !dragging) scheduleClear(1200);   // keyboard
+      });
+    }
+
+    function updateGuides() {
+      if (!scene) return;
+      if (guideGroup) {
+        scene.remove(guideGroup);
+        guideGroup.traverse(o => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) o.material.dispose();
+        });
+      }
+      guideGroup = new THREE.Group();
+      scene.add(guideGroup);
+      const g = sliderGuide || focusGuide;
+      if (!g) return;
+      try { buildGuide(g); } catch (e) { console.warn('[guides]', e); }
+    }
+
+    function buildGuide(g) {
+      const V = THREE.Vector3;
+      const S = currentSteps();
+      const col = themeColors().guide;
+      fixtureGroups.forEach(gr => gr.updateMatrixWorld(true));
+
+      // Sizes follow the scene's extent, so guides look the same for a 5 mm or a 200 mm design.
+      const box = new THREE.Box3();
+      fixtureGroups.forEach(gr => box.expandByObject(gr));
+      box.expandByObject(sensorGroup);
+      const sz = box.isEmpty() ? 20 : Math.max(10, box.getSize(new V()).length() / 2);
+      const dash = sz * 0.035;
+
+      const add = o => { o.renderOrder = 1000; guideGroup.add(o); return o; };
+      const lineMat = (dashed, color = col, opacity = 0.95) => dashed
+        ? new THREE.LineDashedMaterial({ color, dashSize: dash, gapSize: dash * 0.7, transparent: true, opacity, depthTest: false })
+        : new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
+      const polyline = (pts, dashed = true, color = col, opacity) => {
+        const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat(dashed, color, opacity));
+        if (dashed) l.computeLineDistances();
+        return add(l);
+      };
+      if (!dotTexture) {
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const x = c.getContext('2d');
+        x.fillStyle = '#fff'; x.beginPath(); x.arc(32, 32, 26, 0, Math.PI * 2); x.fill();
+        dotTexture = new THREE.CanvasTexture(c);
+      }
+      const dot = (p, color = col, size = 0.022) => {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture, color, depthTest: false, sizeAttenuation: false, transparent: true }));
+        sp.position.copy(p); sp.scale.set(size, size, 1);
+        return add(sp);
+      };
+      const cone = (tip, dir, len, color = col) => {
+        const m = new THREE.Mesh(new THREE.ConeGeometry(len * 0.32, len, 14),
+                                 new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false }));
+        m.quaternion.setFromUnitVectors(new V(0, 1, 0), dir.clone().normalize());
+        m.position.copy(tip).addScaledVector(dir.clone().normalize(), -len / 2);
+        return add(m);
+      };
+      const arrow = (from, dir, len, color = col) => {
+        const u = dir.clone().normalize(), head = Math.min(len * 0.3, sz * 0.09);
+        polyline([from, from.clone().addScaledVector(u, len - head * 0.9)], false, color);
+        cone(from.clone().addScaledVector(u, len), u, head, color);
+      };
+      const perp = u => new V().crossVectors(u, Math.abs(u.x) < 0.9 ? new V(1, 0, 0) : new V(0, 1, 0)).normalize();
+      const arcPts = (c, u, ref, a0, a1, r, n = 48) => {
+        const pts = [];
+        for (let i = 0; i <= n; i++) {
+          const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180;
+          pts.push(c.clone().addScaledVector(ref.clone().applyAxisAngle(u, a), r));
+        }
+        return pts;
+      };
+      const angleArc = (c, u, deg, r) => {          // rotation sense / amount, with an arrowhead
+        if (Math.abs(deg) < 1e-6) return;
+        const span = Math.max(-330, Math.min(330, deg));
+        const pts = arcPts(c, u, perp(u), 0, span, r);
+        polyline(pts, false);
+        const end = pts[pts.length - 1], prev = pts[pts.length - 2];
+        cone(end, end.clone().sub(prev), Math.min(r * 0.45, sz * 0.08));
+      };
+      const axisLine = (c, u, half) => polyline([c.clone().addScaledVector(u, -half), c.clone().addScaledVector(u, half)]);
+      const triad = (M, len, opacity = 0.95) => {
+        const o = new V().setFromMatrixPosition(M);
+        [[1, 0, 0, 0xef4444], [0, 1, 0, 0x22c55e], [0, 0, 1, 0x3b82f6]].forEach(([x, y, z, c]) => {
+          const d = new V(x, y, z).transformDirection(M);
+          polyline([o, o.clone().addScaledVector(d, len)], false, c, opacity);
+        });
+      };
+      const outline = obj => {
+        if (!obj) return;
+        obj.updateWorldMatrix(true, true);
+        obj.traverse(o => {
+          if (!o.isMesh) return;
+          const e = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 25), lineMat(false, col, 0.9));
+          e.matrixAutoUpdate = false;
+          e.matrix.copy(o.matrixWorld);
+          add(e);
+        });
+      };
+      const unit = (x, y, z) => { const u = new V(x, y, z); return u.lengthSq() < 1e-12 ? null : u.normalize(); };
+
+      if (g.kind === 'fixture') {
+        if (!state.fixtures[g.fi]) return;
+        const Mf = fixtureWorldMatrix(g.fi, S);
+        const O = new V().setFromMatrixPosition(Mf);
+        triad(Mf, sz * 0.3);
+        dot(O);
+        if (g.part === 'orientation') {
+          const o = state.fixtures[g.fi].orientation, u = unit(o.ax, o.ay, o.az);
+          if (u) { axisLine(O, u, sz * 0.7); angleArc(O, u, o.angle, sz * 0.2); }
+        }
+      } else if (g.kind === 'magnet') {
+        const f = state.fixtures[g.fi], m = f?.magnets[g.mi];
+        if (!m) return;
+        const Mf = fixtureWorldMatrix(g.fi, S);
+        const Mm = Mf.clone().multiply(magnetLocalToFixture(m));
+        const O = new V().setFromMatrixPosition(Mf), C = new V().setFromMatrixPosition(Mm);
+        const obj = fixtureGroups[g.fi]?.children[g.mi];
+        outline(obj);
+        const r = obj ? new THREE.Box3().setFromObject(obj).getSize(new V()).length() / 2 : sz * 0.2;
+        dot(C);
+        if (g.part === 'position') {
+          triad(Mf, sz * 0.22, 0.7);
+          if (O.distanceTo(C) > 1e-6) polyline([O, C]);
+        } else if (g.part === 'orientation') {
+          const o = m.orientation, u0 = unit(o.ax, o.ay, o.az);
+          if (u0) {
+            const u = u0.transformDirection(Mf);
+            axisLine(C, u, r + sz * 0.35);
+            angleArc(C, u, o.angle, r * 0.8 + sz * 0.06);
+          }
+        } else if (g.part === 'magnetization') {
+          arrow(C, magLocalDir(m).clone().transformDirection(Mm), r + sz * 0.25);
+        }
+      } else if (g.kind === 'sensor') {
+        const sn = state.sensors[g.si];
+        if (!sn) return;
+        const P = new V(sn.position.x, sn.position.y, sn.position.z);
+        dot(P);
+        const u = unit(sn.axis.x, sn.axis.y, sn.axis.z);
+        if (u) { axisLine(P, u, sz * 0.35); arrow(P, u, sz * 0.3); }
+      } else if (g.kind === 'dof') {
+        const d = state.dofs[g.k];
+        if (!d || d.type === 'parameter') return;
+        const isRot = d.type.includes('rotation');
+        const N = Math.max(d.steps, 1);
+        const seen = new Set();
+        d.fixtures.forEach(fi => {
+          const f = state.fixtures[fi];
+          if (!f) return;
+          const A = dofFrameMatrix(g.k, fi, S);
+          const u0 = unit(d.x, d.y, d.z);
+          if (u0) {
+            const u = u0.clone().transformDirection(A);
+            if (isRot) {
+              // The rotation axis (dashed, long) through the axis position (dot), plus a small
+              // arc showing the direction of increasing angle. One per distinct axis.
+              const P = new V(d.px ?? 0, d.py ?? 0, d.pz ?? 0).applyMatrix4(A);
+              const key = [...P.toArray(), ...u.toArray()].map(v => v.toFixed(4)).join();
+              if (!seen.has(key)) {
+                seen.add(key);
+                axisLine(P, u, sz * 1.1);
+                dot(P);
+                // Arc around the driven magnets, at their height along the axis: the DOF's range
+                // (from -> to, arrowhead = increasing), with a dot at the current angle.
+                let r = sz * 0.12, h = 0, nm = 0;
+                (fixtureGroups[fi]?.children || []).forEach(obj => {
+                  const bb = new THREE.Box3().setFromObject(obj), c = bb.getCenter(new V());
+                  const along = c.clone().sub(P).dot(u);
+                  const radial = c.clone().sub(P).addScaledVector(u, -along).length();
+                  r = Math.max(r, (radial + bb.getSize(new V()).length() / 2) * 1.15);
+                  h += along; nm++;
+                });
+                const Cn = P.clone().addScaledVector(u, nm ? h / nm : 0);
+                const span = d.to - d.from, cur = (S[g.k] / N) * span;
+                const ref = perp(u);
+                angleArc(Cn, u, Math.abs(span) < 1e-9 ? 0 : Math.sign(span) * Math.max(30, Math.min(330, Math.abs(span))), r);
+                if (Math.abs(span) > 1e-9) dot(Cn.clone().addScaledVector(ref.clone().applyAxisAngle(u, Math.max(-330, Math.min(330, cur)) * Math.PI / 180), r));
+              }
+            }
+          }
+          // The path of each magnet over the DOF's whole range (other DOFs held at their
+          // sliders): an arc for a rotation, a segment for a translation. Arrowhead = direction
+          // of increasing value; dot = where it is now.
+          const pts0 = f.magnets.length ? f.magnets : [null];
+          pts0.forEach(m => {
+            const local = m ? magnetLocalToFixture(m) : new THREE.Matrix4();
+            const at = st => new V().setFromMatrixPosition(fixtureWorldMatrix(fi, st).multiply(local));
+            const n = isRot ? 72 : 1;
+            const pts = [];
+            for (let j = 0; j <= n; j++) { const st = S.slice(); st[g.k] = (j / n) * N; pts.push(at(st)); }
+            let len = 0;
+            for (let j = 1; j < pts.length; j++) len += pts[j].distanceTo(pts[j - 1]);
+            if (len > sz * 0.01) {
+              polyline(pts);
+              const end = pts[pts.length - 1], prev = isRot ? pts[pts.length - 2] : pts[0];
+              cone(end, end.clone().sub(prev), sz * 0.07);
+              dot(pts[0], col, 0.012);
+              dot(at(S));
+            } else if (!isRot && u0) {
+              arrow(at(S), u0.clone().transformDirection(A), sz * 0.3);   // range 0: show the direction
+            }
+          });
+        });
+      }
     }
 
     const _gizmoVec = new THREE.Vector3();
