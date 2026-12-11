@@ -4102,6 +4102,11 @@
     const _gizmoVec = new THREE.Vector3();
     const _viewSize = new THREE.Vector2();
     const _gizmoTmp = new THREE.Vector3();
+    let gizmoLift = 0;   // height of the DOF slider strip over the canvas (CSS px)
+    {
+      const strip = document.getElementById('dof-sliders');
+      if (strip && 'ResizeObserver' in window) new ResizeObserver(() => { gizmoLift = strip.offsetHeight; }).observe(strip);
+    }
 
     function animate() {
       requestAnimationFrame(animate);
@@ -4121,11 +4126,14 @@
       // Corner gizmo — bottom-left overlay. Same camera as the main view, restricted to the
       // corner square (setViewOffset); the rig sits on the ray through the square's centre,
       // scaled with its distance so it keeps the same size on screen.
+      // It sits just above the DOF slider strip, which overlays the bottom of the canvas and
+      // grows with the number of DOFs (gizmoLift, kept by a ResizeObserver).
       const gSize = 120, gPad = 10, W = _viewSize.x, H = _viewSize.y;
+      const gBottom = Math.min(gPad + gizmoLift, Math.max(0, H - gSize));
       axesCamera.copy(camera);
-      axesCamera.setViewOffset(W, H, gPad, H - gPad - gSize, gSize, gSize);
+      axesCamera.setViewOffset(W, H, gPad, H - gBottom - gSize, gSize, gSize);
       axesCamera.updateProjectionMatrix();
-      const cx = (gPad + gSize / 2) / W * 2 - 1, cy = (gPad + gSize / 2) / H * 2 - 1;
+      const cx = (gPad + gSize / 2) / W * 2 - 1, cy = (gBottom + gSize / 2) / H * 2 - 1;
       _gizmoVec.set(cx, cy, 0.5).unproject(camera).sub(camera.position).normalize();
       const D = 10;
       axesRig.position.copy(camera.position).addScaledVector(_gizmoVec, D);
@@ -4135,8 +4143,8 @@
       renderer.autoClear = false;
       renderer.clearDepth();
       renderer.setScissorTest(true);
-      renderer.setScissor(10, 10, gSize, gSize);
-      renderer.setViewport(10, 10, gSize, gSize);
+      renderer.setScissor(gPad, gBottom, gSize, gSize);
+      renderer.setViewport(gPad, gBottom, gSize, gSize);
       renderer.render(axesScene, axesCamera);
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, _viewSize.x, _viewSize.y);
