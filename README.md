@@ -29,6 +29,8 @@ identical either way (verified to ≤ 1e-8 mT — see [`experiments/`](experimen
 
 Both versions compute everything on the user's own computer. Configurations, results and exports
 are never uploaded — **Load** reads the file locally, **Store** and **Export CSV** save to disk.
+Each browser tab keeps a working copy of its design in its own `sessionStorage` (inside the browser,
+that tab only) so a reload doesn't lose it.
 The published site has no analytics or cookies, and its Content-Security-Policy
 ([`_headers`](_headers), also applied by `server.py` locally) lets the page connect only to its own
 site and to jsDelivr (the CDN serving Three.js, Plotly, Pico CSS and Pyodide). The host and the CDN
@@ -116,8 +118,8 @@ The app has three main areas:
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
 
-**Help** — the **?** next to Load/Store opens a help window over the app (close it with ✕, Esc or
-a click outside) with a guided start, worked examples for every section and troubleshooting tips.
+**Help** — the **?** next to Load/Store opens a help window over the app (close it with ✕, Esc, a
+click outside, or the browser's **Back** button) with a guided start, worked examples for every section and troubleshooting tips.
 Each sidebar section title, and the enlarged plot view, has its own small **?** that opens the help at
 that topic. The same content is the standalone page [`help.html`](help.html) (*Open in a new tab*).
 
@@ -395,7 +397,8 @@ parameter and re-simulate a few times to compare the variants in one plot.
 
 **To see a plot larger**, click **⤢** at the right of its toolbar. It opens over about 90 % of the
 window, with bigger text and Plotly's toolbar (box zoom, pan, reset axes, download as PNG). Close it
-with **✕**, **Esc**, or a click outside the frame. It follows the panel: a config change or a new
+with **✕**, **Esc**, a click outside the frame, or the browser's **Back** button (which closes the
+help, About and enlarged-plot windows rather than leaving the app). It follows the panel: a config change or a new
 sweep updates it as well. Zooming inside it does not affect the small panel. The checkboxes above the
 plot (or a click on a legend entry) hide or show each signal in this view only — its dimmed earlier
 results too — and the axes rescale to what is visible; they all come back each time the view is
@@ -412,6 +415,16 @@ Click **Load** in the sidebar toolbar and select a `.json` file. The app ships w
 ### Saving a config
 
 Click **Store** to download the current configuration as `magnet_sim_config.json`.
+
+### Unsaved work
+
+A **●** on **Store** marks changes since the design was last stored, loaded or opened from a link.
+Each browser tab keeps a working copy of its design (and slider positions) in `sessionStorage`, so
+**Reload**, **Back** then **Forward**, or reopening a closed tab restores it — even when the page was
+opened with `?config=` (the working copy wins over the link on a reload). Tabs are independent. With
+unsaved changes, leaving the page shows the browser's *Leave site?* confirmation. The copy disappears
+when the tab is closed for good, so **Store** remains the way to keep a design. Results are not kept:
+simulate again after a reload.
 
 ### Config file format
 

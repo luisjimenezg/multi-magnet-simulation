@@ -241,6 +241,8 @@
     #about-dialog footer { margin: 1rem 0 0; padding: 0.6rem 0 0; display: flex; gap: 0.5rem; justify-content: flex-end; }
     #about-dialog footer > * { margin: 0; }
     .about-close { float: right; margin: 0; padding: 0.1rem 0.55rem; }
+    /* Unsaved changes: a dot on Store (see draftChanged). */
+    body.unsaved #store-config::after { content: ' ●'; color: #fa3; font-size: 0.7em; vertical-align: middle; }
 
     /* Help: help.html's #help-content shown in a large dialog (✕, Esc or a backdrop click close it).
        The "?" buttons (data-help="<section>") open it at that section. */
@@ -254,10 +256,14 @@
     }
     .help-btn:hover { color: #fff; border-color: #6af; }
     .sidebar-toolbar .help-btn { width: 1.6rem; height: 1.6rem; font-size: 0.85rem; margin: 0; align-self: center; }
-    #help-dialog { width: min(60rem, 92vw); max-width: none; height: 90vh; max-height: none; padding: 0; }
+    /* Pico makes the <dialog> itself the full-screen dimmed overlay and the <article> the window:
+       keep the app visible behind it, like the enlarged plot. */
+    #help-dialog, #about-dialog { background-color: rgba(0, 0, 0, 0.6); backdrop-filter: none; }
     #help-dialog > article {
-      margin: 0; padding: 0; height: 100%; max-height: none; width: 100%; max-width: none;
+      margin: 0; padding: 0; width: min(50rem, 80vw); max-width: none; height: 80vh; max-height: none;
       display: flex; flex-direction: column; overflow: hidden;
+      border: 1px solid var(--pico-muted-border-color); border-radius: 6px;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
     }
     #help-dialog .help-head {
       display: flex; align-items: center; gap: 0.6rem; flex-shrink: 0; margin: 0;
@@ -693,7 +699,8 @@
       <p>Every calculation runs on this computer — in your browser (web version) or in the Python
          program you started (local version). Configurations, results and exports are <strong>never
          uploaded</strong>: <em>Load</em> reads the file locally, <em>Store</em> and <em>Export CSV</em>
-         save to your disk.</p>
+         save to your disk. So that a reload doesn't lose your work, each browser tab also keeps a
+         working copy of its design in that tab's own session storage, inside the browser.</p>
       <p>The page has no analytics, cookies or tracking, and its security policy only allows it to
          connect to its own site and to the CDN that serves the open-source libraries it uses. You can
          check this in your browser's developer tools (Network tab) or in the source code.</p>
@@ -871,7 +878,46 @@
 
     // Replaced by later sections to react to config edits
     let configChangeCallback = () => {};
-    function notifyConfigChange() { recompute(); configChangeCallback(state); }
+    function notifyConfigChange() { recompute(); configChangeCallback(state); draftChanged(); }
+
+    // ---- Unsaved work: per-tab draft + "unsaved changes" ----
+    // The design is kept in sessionStorage, which belongs to this browser TAB only: two tabs never
+    // overwrite each other, and Reload / Back-then-Forward / reopening a closed tab bring the work
+    // back. Nothing leaves the browser. `savedSnapshot` = the config as last Stored, Loaded or
+    // opened from a link; when the current config differs the Store button shows a dot and leaving
+    // the page asks for confirmation (the browser's own "Leave site?" dialog).
+    const DRAFT_KEY = 'magnetsim.draft.v1';
+    let savedSnapshot = null;     // set at startup (bootstrap) and by markSaved()
+    let draftTimer = null;
+    function configSnapshot() { return JSON.stringify(config); }
+    function hasUnsavedChanges() { return savedSnapshot !== null && configSnapshot() !== savedSnapshot; }
+    function markSaved() { savedSnapshot = configSnapshot(); draftChanged(); }
+    function saveDraft() {
+      clearTimeout(draftTimer); draftTimer = null;
+      try {
+        sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+          config, sliderSteps: currentSteps(), savedSnapshot, savedAt: Date.now()
+        }));
+      } catch { /* storage full or disabled: the leave warning still protects the work */ }
+    }
+    function draftChanged() {
+      document.body.classList.toggle('unsaved', hasUnsavedChanges());
+      if (savedSnapshot === null) return;          // still starting up
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(saveDraft, 400);
+    }
+    function readDraft() {
+      try {
+        const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+        return d && d.config && typeof d.config === 'object' ? d : null;
+      } catch { return null; }
+    }
+    window.addEventListener('pagehide', () => { if (savedSnapshot !== null) saveDraft(); });
+    window.addEventListener('beforeunload', e => {
+      if (!hasUnsavedChanges()) return;
+      e.preventDefault();
+      e.returnValue = '';      // older browsers need it set to show the dialog
+    });
 
 
     // ================================================================
@@ -1586,6 +1632,7 @@
       a.download = 'magnet_sim_config.json';
       a.click();
       URL.revokeObjectURL(url);
+      markSaved();
     }
 
     function migrateConfig(loaded) {
@@ -1673,6 +1720,7 @@
           try {
             const loaded = JSON.parse(e.target.result);
             if (!applyConfig(loaded)) alert('Config file is missing required fields.');
+            else markSaved();
           } catch {
             alert('Could not parse config file.');
           }
@@ -2066,7 +2114,7 @@
           <strong>Magnet Sim</strong>
           <div style="display:flex;gap:0.3rem;">
             <button type="button" id="load-config" class="outline contrast">Load</button>
-            <button type="button" id="store-config" class="outline">Store</button>
+            <button type="button" id="store-config" class="outline" title="Save the design to a file (● = unsaved changes)">Store</button>
             <button type="button" class="help-btn" data-help="start" title="Help: how to use this tool" aria-label="Help: how to use this tool">?</button>
           </div>
         </div>
@@ -2097,6 +2145,7 @@
     const COSMETIC_PATH = /^(fixtures\.\d+\.name|sensors\.\d+\.name|params\.\d+\.description|dofs\.\d+\.description|outputs\.)/;
 
     function notifyCosmeticChange() {
+      draftChanged();
       recompute();          // names are copied into state (fixture/sensor names -> tooltips)
       rebuildScene();
       redrawPlots();
@@ -2625,6 +2674,7 @@
       updateSliderDisplay(i, e.target.value);
       if (state.dofs[i] && state.dofs[i].type === 'parameter') refreshResolved();
       else applyFixturePose();
+      draftChanged();          // slider positions are part of the draft (not of "unsaved")
     });
 
 
@@ -3312,6 +3362,7 @@
 
     function openPlotZoom(i) {
       if (!plotFigure(i, true)) return;
+      if (zoomedDof === null) overlayOpened('zoom');
       zoomedDof = i;
       zoomHidden.clear();
       document.getElementById('plot-zoom').hidden = false;   // visible first, so Plotly sizes to the frame
@@ -3337,6 +3388,7 @@
       ov.hidden = true;
       Plotly.purge('zoom-plot');
       if (back) back.focus();
+      overlayClosed('zoom');
     }
 
     function redrawPlots() {
@@ -3410,17 +3462,43 @@
 
     detectEngine();          // in parallel with the rest of startup; sweeps await it
 
+    // ---- Back button and overlays ----
+    // Help, About and the enlarged plot look like pages, so people press Back to leave them. Each
+    // one adds a history entry when it opens ({overlay: name}, same URL); Back then closes it instead
+    // of leaving the app (and losing the design). Closing it with ✕/Esc/backdrop pops that entry.
+    // popstate closes every overlay the new current entry doesn't name, so stacked ones (help opened
+    // over the enlarged plot) close one per Back.
+    function overlayOpened(name, replace = false) {
+      if (replace) history.replaceState({ overlay: name }, '');
+      else history.pushState({ overlay: name }, '');
+    }
+    function overlayClosed(name) {
+      if (history.state?.overlay === name) history.back();
+    }
+    window.addEventListener('popstate', () => {
+      const keep = history.state?.overlay;
+      for (const [name, id] of [['help', 'help-dialog'], ['about', 'about-dialog']]) {
+        const dlg = document.getElementById(id);
+        if (dlg.open && keep !== name) dlg.close();
+      }
+      if (zoomedDof !== null && keep !== 'zoom') closePlotZoom();
+    });
+
     function openAbout() {
       updateAboutEngine();
       document.getElementById('about-source').href = REPO_URL;
       document.getElementById('about-download').href = `${REPO_URL}/releases/latest`;
-      document.getElementById('about-dialog').showModal();
+      const dlg = document.getElementById('about-dialog');
+      if (dlg.open) return;
+      dlg.showModal();
+      overlayOpened('about');
     }
     {
       const dlg = document.getElementById('about-dialog');
       dlg.addEventListener('click', e => {
         if (e.target === dlg || e.target.closest('[data-close-about]')) dlg.close();   // backdrop or ✕
       });
+      dlg.addEventListener('close', () => overlayClosed('about'));
     }
 
     // ---- Help ----
@@ -3446,8 +3524,14 @@
     }
     async function openHelp(section) {
       const dlg = document.getElementById('help-dialog');
-      document.getElementById('about-dialog').close();
-      if (!dlg.open) dlg.showModal();
+      const about = document.getElementById('about-dialog');
+      if (!dlg.open) {
+        // Opened from About: take over its history entry (set before About closes, so its close
+        // handler sees it is no longer the current overlay and doesn't step back).
+        overlayOpened('help', about.open);
+        about.close();
+        dlg.showModal();
+      }
       await loadHelp();
       const body = document.getElementById('help-body');
       const target = section && body.querySelector(`#help-${CSS.escape(section)}`);
@@ -3464,6 +3548,7 @@
     }, true);
     {
       const dlg = document.getElementById('help-dialog');
+      dlg.addEventListener('close', () => overlayClosed('help'));
       dlg.addEventListener('click', e => {
         if (e.target === dlg || e.target.closest('[data-close-help]')) { dlg.close(); return; }
         // In-page links ("#help-dofs") scroll inside the dialog instead of changing the page's URL.
@@ -3634,7 +3719,7 @@
       if (e.target.id === 'plot-zoom') closePlotZoom();      // backdrop, not the frame
     });
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && zoomedDof !== null) { e.preventDefault(); closePlotZoom(); }
+      if (e.key === 'Escape' && zoomedDof !== null && !document.querySelector('dialog[open]')) { e.preventDefault(); closePlotZoom(); }
     });
 
     // ---- Resizable divider between viewport and plots ----
@@ -3755,7 +3840,24 @@
       window.__sim_export_ready = true;
     }
 
-    await handleURLParams();
+    // Startup: a draft of this tab (Reload, Back/Forward, reopened tab) wins over the link it was
+    // opened with — otherwise reloading a ?config= link would replace the edited design with the
+    // file. A fresh visit with a design in the link uses the link.
+    {
+      const draft = readDraft();
+      const nav = performance.getEntriesByType('navigation')[0]?.type || 'navigate';
+      const linkHasDesign = [...urlParams().keys()].some(k => k === 'config' || k.startsWith('param.'));
+      if (draft && (nav !== 'navigate' || !linkHasDesign)
+          && applyConfig(Object.assign(draft.config, { sliderSteps: draft.sliderSteps }))) {
+        savedSnapshot = typeof draft.savedSnapshot === 'string' ? draft.savedSnapshot : configSnapshot();
+        window.__sim_export = {};
+        window.__sim_export_ready = true;
+      } else {
+        await handleURLParams();
+        savedSnapshot = configSnapshot();   // the design as opened is the "saved" state
+      }
+      draftChanged();
+    }
 
   </script>
 </body>

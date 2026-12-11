@@ -41,19 +41,18 @@ movement and plot what each sensor reads.</p>
 <table>
   <thead><tr><th>Demo</th><th>What it shows</th></tr></thead>
   <tbody>
-    <tr><td><a href="index.html?config=demos/demo1_differential_button.json">Differential push button</a></td>
+    <tr><td><a target="_blank" rel="noopener" href="index.html?config=demos/demo1_differential_button.json">Differential push button</a></td>
         <td>Two opposite magnets under two sensors; parameters (<code>pitch</code>, <code>gap</code>),
             a parameter sweep of the air gap, and a <code>diff</code> output.</td></tr>
-    <tr><td><a href="index.html?config=demos/demo2_rotary_push.json">Rotary knob with push</a></td>
+    <tr><td><a target="_blank" rel="noopener" href="index.html?config=demos/demo2_rotary_push.json">Rotary knob with push</a></td>
         <td>Two fixtures moved by different DOFs, named sensors, and an <code>atan2</code> angle
             output on the right-hand axis.</td></tr>
-    <tr><td><a href="index.html?config=demos/demo3_joystick_3dof.json">3-DOF joystick</a></td>
+    <tr><td><a target="_blank" rel="noopener" href="index.html?config=demos/demo3_joystick_3dof.json">3-DOF joystick</a></td>
         <td>Tilt X, tilt Y and push of one magnet: hold two DOFs, sweep the third, and see the
             cross-axis coupling.</td></tr>
   </tbody>
 </table>
-<p>Opening a demo replaces the current design — <strong>Store</strong> yours first if you want to
-keep it.</p>
+<p>The demo links open in a new tab, so the design you are working on stays as it is.</p>
 <ol>
   <li>Drag the <strong>DOF sliders</strong> at the bottom of the 3D view: the magnets move.</li>
   <li>Click <strong>Simulate A</strong>: DOF A is swept over its whole range while the other DOFs stay
@@ -83,6 +82,9 @@ axes.</p>
   <li><strong>Plot strip (bottom right)</strong> — one panel per DOF. Drag the divider above it to make
       it taller or shorter.</li>
 </ul>
+<p>Windows such as this help, <em>About</em> and the enlarged plot close with ✕, <kbd>Esc</kbd>, a
+click outside them, or the browser's <strong>Back</strong> button — Back closes the window, it does
+not leave the app.</p>
 </section>
 
 <!-- ============================================================ -->
@@ -165,7 +167,7 @@ origin, two Ø8 × 3 mm cylinders (Br 1320, axial):</p>
   <li>Magnet 0 at <code>x = -pitch/2</code>, orientation <code>(0,1,0), 0°</code> → north up.</li>
   <li>Magnet 1 at <code>x = pitch/2</code>, orientation <code>(0,1,0), 180°</code> → flipped, north down.</li>
 </ul>
-<p>This is the <a href="index.html?config=demos/demo1_differential_button.json">first demo</a>.</p>
+<p>This is the <a target="_blank" rel="noopener" href="index.html?config=demos/demo1_differential_button.json">first demo</a>.</p>
 </section>
 
 <!-- ============================================================ -->
@@ -340,6 +342,21 @@ in the plot and an empty CSV cell.</p>
 <p><strong>Store</strong> downloads the design as <code>magnet_sim_config.json</code> — formulas as
 typed, plus the slider positions. <strong>Load</strong> opens one from your disk. Files are read and
 written locally, never uploaded.</p>
+
+<h3>Unsaved work</h3>
+<ul>
+  <li>A <strong>●</strong> on <strong>Store</strong> means the design has changed since it was last
+      stored, loaded or opened from a link.</li>
+  <li>Each browser tab keeps its own working copy of the design, so <strong>Reload</strong>, going
+      <strong>Back</strong> and then <strong>Forward</strong>, or reopening a closed tab
+      (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>) brings it back as you left it — slider
+      positions included; simulate again to redraw the plots. Several tabs with the app don't affect
+      each other.</li>
+  <li>With unsaved changes, closing the tab or leaving the page asks for confirmation first (the
+      browser's own <em>Leave site?</em> message).</li>
+  <li>The working copy lives only in that browser tab and is gone once the tab is closed for good:
+      use <strong>Store</strong> to keep a design.</li>
+</ul>
 <p>A link can load a design and run it. Parameters go after <code>?</code> or, to keep them out of the
 web host's logs, after <code>#</code>:</p>
 <table>
@@ -353,7 +370,7 @@ web host's logs, after <code>#</code>:</p>
     <tr><td><code>engine</code></td><td><code>engine=browser</code></td><td>force the calculation engine</td></tr>
   </tbody>
 </table>
-<p>Example: <a href="index.html#config=demos/demo1_differential_button.json&amp;param.pitch=12&amp;simulate=A"><code>index.html#config=demos/demo1_differential_button.json&amp;param.pitch=12&amp;simulate=A</code></a>
+<p>Example: <a target="_blank" rel="noopener" href="index.html#config=demos/demo1_differential_button.json&amp;param.pitch=12&amp;simulate=A"><code>index.html#config=demos/demo1_differential_button.json&amp;param.pitch=12&amp;simulate=A</code></a>
 — the first demo with the magnets 12 mm apart, swept at once.</p>
 <p>The local version also includes <code>automate_export.py</code>, which exports many sweeps and
 parameter variants to CSV in one run (see the README).</p>
@@ -371,7 +388,8 @@ parameter variants to CSV in one run (see the README).</p>
       faster, and nothing is loaded from the web for the calculation.</li>
 </ul>
 <p>🔒 <strong>Your designs stay on your computer</strong> in both cases: nothing you design, compute
-or export is uploaded, and the page has no analytics or cookies. Click the 🔒 line in the sidebar for
+or export is uploaded, and the page has no analytics or cookies. The working copy of each tab (see
+<a href="#help-files">Unsaved work</a>) is kept by the browser in that tab only. Click the 🔒 line in the sidebar for
 the details and the link to download the local version (needs Python 3.11+; unzip and double-click
 <code>start_server.bat</code> on Windows or run <code>sh start_server.sh</code> on macOS / Linux).</p>
 </section>
