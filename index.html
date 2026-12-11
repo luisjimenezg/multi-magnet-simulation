@@ -4,6 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Multi-Magnet Simulation</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 0 0 0 20z' fill='%23e04848'/%3E%3Cpath d='M12 2a10 10 0 0 1 0 20z' fill='%233a66db'/%3E%3Ccircle cx='12' cy='12' r='3.6' fill='white'/%3E%3C/svg%3E" />
+  <script>
+    // Display preferences, applied before the first paint (no flash): the theme ('auto' follows the
+    // system) and the sidebar width. Both live in localStorage; they are not part of any design.
+    (function () {
+      var pref = 'auto', w = 0;
+      try { pref = localStorage.getItem('magnetsim.theme') || 'auto'; w = +localStorage.getItem('magnetsim.sidebarWidth') || 0; } catch (e) {}
+      var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      var root = document.documentElement;
+      root.setAttribute('data-theme', dark ? 'dark' : 'light');
+      root.setAttribute('data-theme-pref', pref);
+      if (w) root.style.setProperty('--sidebar-w', w + 'px');
+    })();
+  </script>
 
   <!-- Pico CSS — classless semantic styling for forms, buttons, fieldsets -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css" />
@@ -38,8 +52,9 @@
     /* Top-level layout — sidebar | main                                    */
     /* ------------------------------------------------------------------ */
     #app {
+      position: relative;
       display: grid;
-      grid-template-columns: 320px 1fr;
+      grid-template-columns: var(--sidebar-col) 1fr;
       grid-template-rows: 100vh;
       grid-template-areas: "sidebar main";
       height: 100vh;
@@ -76,7 +91,7 @@
       min-height: 100px;
       position: relative;
       overflow: hidden;
-      background: #0a0a12;
+      background: var(--app-viewport);
     }
 
     /* ------------------------------------------------------------------ */
@@ -85,7 +100,7 @@
     #resize-handle {
       height: 6px;
       flex-shrink: 0;
-      background: var(--pico-muted-border-color);
+      background: var(--app-border);
       cursor: row-resize;
       display: flex;
       align-items: center;
@@ -97,12 +112,12 @@
       width: 36px;
       height: 2px;
       border-radius: 1px;
-      background: #445;
+      background: var(--app-border-strong);
     }
     #resize-handle:hover,
-    #resize-handle.dragging { background: #223366; }
+    #resize-handle.dragging { background: var(--app-accent-soft); }
     #resize-handle:hover::after,
-    #resize-handle.dragging::after { background: #5588ff; }
+    #resize-handle.dragging::after { background: var(--app-accent); }
 
     #viewport canvas {
       display: block;
@@ -179,10 +194,10 @@
       height: 90vh;
       display: flex;
       flex-direction: column;
-      background: #0a0a12;
-      border: 1px solid var(--pico-muted-border-color);
-      border-radius: 6px;
-      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+      background: var(--app-plot-bg);
+      border: 1px solid var(--app-border);
+      border-radius: var(--radius);
+      box-shadow: var(--app-shadow);
       overflow: hidden;
     }
     .zoom-head {
@@ -205,11 +220,11 @@
       flex-shrink: 0;
     }
     #zoom-traces:empty { display: none; }
-    .zoom-trace { display: flex; align-items: center; gap: 0.3rem; margin: 0; cursor: pointer; color: #ccc; }
+    .zoom-trace { display: flex; align-items: center; gap: 0.3rem; margin: 0; cursor: pointer; color: var(--app-text); }
     .zoom-trace input { margin: 0; }
     .zoom-trace .swatch { display: inline-block; width: 16px; border-top: 2px solid; }
     .zoom-trace .swatch.dash { border-top-style: dashed; }
-    .zoom-trace.off { color: #777; }
+    .zoom-trace.off { color: var(--app-muted); opacity: 0.7; }
     .zoom-head button { margin: 0; padding: 0.1rem 0.55rem; font-size: 1rem; line-height: 1.2; }
 
     /* Engine indicator + privacy line under the sidebar toolbar (both open the About dialog). */
@@ -229,9 +244,9 @@
       text-overflow: ellipsis;
     }
     .sidebar-meta button:hover, .sidebar-meta button:focus-visible { color: var(--pico-color); text-decoration: underline; }
-    #engine-badge[data-state="loading"]  { color: #d9b44a; }
+    #engine-badge[data-state="loading"]  { color: var(--app-warn); }
     #engine-badge[data-state="failed"]   { color: #e66; }
-    #privacy-link { color: #6c6; }
+    #privacy-link { color: var(--app-ok); }
 
     #about-dialog { max-width: 40rem; }
     #about-dialog article { margin: 0; padding: 1.2rem 1.4rem; font-size: 0.85rem; }
@@ -243,7 +258,6 @@
     .about-close { float: right; margin: 0; padding: 0.1rem 0.55rem; }
     /* Unsaved changes: a dot on Save (see draftChanged). */
     body.unsaved #save-config::after { content: ' ●'; color: #fa3; font-size: 0.7em; vertical-align: middle; }
-    .sidebar-toolbar .tb-btn { padding: 0.25rem 0.5rem; font-size: 0.8rem; }
     .file-name {
       color: var(--pico-muted-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
@@ -261,7 +275,7 @@
     }
     .json-gutter {
       flex-shrink: 0; min-width: 2.4em; text-align: right; color: var(--pico-muted-color);
-      background: var(--pico-muted-border-color); overflow: hidden; user-select: none; white-space: pre;
+      background: var(--app-surface-2); overflow: hidden; user-select: none; white-space: pre;
     }
     .json-gutter .err { color: #fff; background: #c33; display: inline-block; width: 100%; }
     #json-editor {
@@ -293,8 +307,7 @@
       background: transparent; color: var(--pico-muted-color);
       border: 1px solid var(--pico-muted-border-color);
     }
-    .help-btn:hover { color: #fff; border-color: #6af; }
-    .sidebar-toolbar .help-btn { width: 1.6rem; height: 1.6rem; font-size: 0.85rem; margin: 0; align-self: center; }
+    .help-btn:hover { color: var(--app-text); border-color: var(--app-accent); }
     /* Pico makes the <dialog> itself the full-screen dimmed overlay and the <article> the window:
        keep the app visible behind it, like the enlarged plot. */
     #help-dialog, #about-dialog { background-color: rgba(0, 0, 0, 0.6); backdrop-filter: none; }
@@ -318,7 +331,7 @@
     .help-body p, .help-body ul, .help-body ol, .help-body table { margin-bottom: 0.6rem; }
     .help-body table { font-size: 0.8rem; }
     .help-body th, .help-body td { padding: 0.25rem 0.5rem; }
-    .help-body section.help-flash h2 { color: #6af; }
+    .help-body section.help-flash h2 { color: var(--app-accent); }
     .help-toc { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin: 0.4rem 0 0.8rem; font-size: 0.8rem; }
     .help-lead { font-size: 0.9rem; }
     #zoom-plot { flex: 1; min-height: 0; }
@@ -337,16 +350,6 @@
     /* ── Sidebar compactness ─────────────────────────────────────── */
     #sidebar { gap: 0.4rem; }
 
-    .sidebar-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding-bottom: 0.6rem;
-      border-bottom: 1px solid var(--pico-muted-border-color);
-      flex-shrink: 0;
-    }
-    .sidebar-toolbar strong { font-size: 0.9rem; }
-    .sidebar-toolbar button { margin: 0; }
 
     #sidebar details {
       border: 1px solid var(--pico-muted-border-color);
@@ -445,21 +448,6 @@
       margin: 0;
     }
     .dof-fixture-item input { margin: 0; }
-    /* Remove-DOF button tucked to the right edge of the section summary. */
-    .dof-remove { float: right; }
-    /* Optional DOF description: one truncated line under the summary / next to the slider label;
-       the full text is in the tooltip. */
-    .dof-summary-desc {
-      display: block;
-      font-size: 0.75rem;
-      font-weight: normal;
-      color: var(--pico-muted-color);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      padding-left: 1.1rem;
-    }
-    .dof-summary-desc:empty { display: none; }
 
     .xyz-row, .axis-row, .scalar-row {
       display: grid;
@@ -568,8 +556,11 @@
       bottom: 0;
       left: 0;
       right: 0;
-      background: rgba(5, 5, 20, 0.72);
-      padding: 0.35rem 1rem 0.45rem;
+      background: var(--app-overlay);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      border-top: 1px solid var(--app-border);
+      padding: 0.4rem 1rem 0.5rem;
       display: flex;
       flex-direction: column;
       gap: 0.2rem;
@@ -581,14 +572,14 @@
       display: flex;
       align-items: center;
       gap: 0.6rem;
-      color: #ccc;
+      color: var(--app-muted);
       font-size: 0.78rem;
     }
     .dof-slider-row > span:first-child {
       min-width: 46px;
       max-width: 15em;
       font-weight: 600;
-      color: #eee;
+      color: var(--app-text);
       flex-shrink: 0;
       white-space: nowrap;
       overflow: hidden;
@@ -596,24 +587,25 @@
     }
     /* Once any DOF has a description, every label gets the same width so the sliders line up. */
     #dof-sliders.has-desc .dof-slider-row > span:first-child { width: 13em; }
-    .dof-slider-row .dof-desc { font-weight: normal; color: #aaa; margin-left: 0.4em; }
+    .dof-slider-row .dof-desc { font-weight: normal; color: var(--app-muted); margin-left: 0.4em; }
     .dof-slider-row .dof-desc:empty { display: none; }
     .dof-slider-row input[type="range"] {
       flex: 1;
       margin: 0;
-      accent-color: #5588ff;
+      accent-color: var(--app-accent);
     }
     .dof-slider-row > span:nth-last-child(2) {
       width: 28px;
       text-align: right;
-      color: #aaa;
+      color: var(--app-muted);
       font-variant-numeric: tabular-nums;
       flex-shrink: 0;
     }
     .slider-phys {
       width: 68px;
       text-align: right;
-      color: #6af;
+      color: var(--app-accent);
+      font-weight: 600;
       font-variant-numeric: tabular-nums;
       flex-shrink: 0;
     }
@@ -627,7 +619,7 @@
       min-width: 0;
     }
     /* A field holding an expression (not a plain number): blue, value in the tooltip. */
-    #sidebar input.is-expr  { color: #6af; }
+    #sidebar input.is-expr  { color: var(--app-accent); }
     #sidebar input.is-error { border-color: #e55 !important; color: #f88; }
     #sidebar input.is-warn  { border-color: #c93 !important; }
     .param-row {
@@ -638,7 +630,7 @@
     }
     .param-eq { color: var(--pico-muted-color); font-size: 0.8rem; }
     #sidebar .param-desc { width: 100%; margin-top: 0.25rem; font-size: 0.7rem; }
-    .param-resolved { display: block; font-size: 0.68rem; color: #6af; margin-top: 0.15rem; }
+    .param-resolved { display: block; font-size: 0.68rem; color: var(--app-accent); margin-top: 0.15rem; }
     .param-resolved.is-error { color: #f77; }
     #sidebar .sensor-name { width: 100%; }
     .output-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 4px; }
@@ -659,16 +651,304 @@
       position: absolute;
       pointer-events: none;
       display: none;
-      background: rgba(20, 20, 30, 0.82);
-      color: #dde;
+      background: var(--app-overlay);
+      color: var(--app-text);
       font-size: 0.72rem;
       padding: 0.2rem 0.45rem;
       border-radius: 4px;
-      border: 1px solid rgba(120,140,200,0.35);
+      border: 1px solid var(--app-border-strong);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
       white-space: nowrap;
       z-index: 10;
       transform: translate(12px, -50%);
     }
+
+    /* ================================================================== */
+    /* Theme tokens. <html data-theme="light|dark"> is set before the first */
+    /* paint by the script in <head> and by applyTheme(). Pico's variables   */
+    /* are mapped onto ours, so its forms and buttons follow too.            */
+    /* ================================================================== */
+    :root {
+      --sidebar-w: 340px;
+      --sidebar-col: clamp(260px, var(--sidebar-w), 60vw);
+      --radius: 8px;
+      --radius-sm: 6px;
+      --pico-border-radius: 6px;
+      --pico-font-family-sans-serif: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --app-bg: #12151c;
+      --app-surface: #181c25;
+      --app-surface-2: #1e2330;
+      --app-border: #262c39;
+      --app-border-strong: #364056;
+      --app-text: #dfe4ee;
+      --app-muted: #8b95a9;
+      --app-accent: #6aa5ff;
+      --app-accent-soft: rgba(106, 165, 255, 0.16);
+      --app-ok: #4cc38a;
+      --app-warn: #e0b44c;
+      --app-danger: #f2555a;
+      --app-viewport: radial-gradient(120% 95% at 50% 28%, #1c2436 0%, #0d1017 72%);
+      --app-plot-bg: #0f1218;
+      --app-overlay: rgba(14, 17, 24, 0.78);
+      --app-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+
+      --pico-background-color: var(--app-bg);
+      --pico-color: var(--app-text);
+      --pico-muted-color: var(--app-muted);
+      --pico-muted-border-color: var(--app-border);
+      --pico-h1-color: #f1f4f9; --pico-h2-color: #eaeef5; --pico-h3-color: #e2e7f0;
+      --pico-card-background-color: var(--app-surface);
+      --pico-card-sectioning-background-color: var(--app-surface-2);
+      --pico-code-background-color: var(--app-surface-2);
+      --pico-form-element-background-color: #0e1117;
+      --pico-form-element-active-background-color: #0e1117;
+      --pico-form-element-border-color: #2c3446;
+      --pico-form-element-active-border-color: var(--app-accent);
+      --pico-form-element-focus-color: var(--app-accent-soft);
+      --pico-form-element-color: var(--app-text);
+      --pico-form-element-placeholder-color: #5f687b;
+      --pico-primary: #7db1ff;
+      --pico-primary-background: #3b82f6;
+      --pico-primary-border: #3b82f6;
+      --pico-primary-underline: rgba(125, 177, 255, 0.5);
+      --pico-primary-hover: #a6c8ff;
+      --pico-primary-hover-background: #2f6fe0;
+      --pico-primary-hover-border: #2f6fe0;
+      --pico-primary-hover-underline: #a6c8ff;
+      --pico-primary-focus: rgba(106, 165, 255, 0.35);
+      --pico-primary-inverse: #fff;
+      --pico-secondary: #8b95a9;
+      --pico-secondary-background: #2a3142;
+      --pico-secondary-border: #2a3142;
+      --pico-secondary-hover: #b4bccc;
+      --pico-secondary-hover-background: #343c50;
+      --pico-secondary-hover-border: #343c50;
+      --pico-secondary-focus: rgba(139, 149, 169, 0.3);
+      --pico-secondary-inverse: #fff;
+      --pico-contrast: #dfe4ee;
+      --pico-contrast-hover: #fff;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --app-bg: #f4f6f9;
+      --app-surface: #ffffff;
+      --app-surface-2: #f3f5f8;
+      --app-border: #e0e4ea;
+      --app-border-strong: #c9d0da;
+      --app-text: #1b2130;
+      --app-muted: #646e82;
+      --app-accent: #2563eb;
+      --app-accent-soft: rgba(37, 99, 235, 0.12);
+      --app-ok: #17895a;
+      --app-warn: #b07d0b;
+      --app-danger: #d92d33;
+      --app-viewport: radial-gradient(120% 95% at 50% 28%, #ffffff 0%, #e2e7ee 75%);
+      --app-plot-bg: #ffffff;
+      --app-overlay: rgba(255, 255, 255, 0.82);
+      --app-shadow: 0 12px 40px rgba(15, 23, 42, 0.25);
+
+      --pico-background-color: var(--app-bg);
+      --pico-color: var(--app-text);
+      --pico-muted-color: var(--app-muted);
+      --pico-muted-border-color: var(--app-border);
+      --pico-h1-color: #111622; --pico-h2-color: #161c29; --pico-h3-color: #1b2130;
+      --pico-card-background-color: var(--app-surface);
+      --pico-card-sectioning-background-color: var(--app-surface-2);
+      --pico-code-background-color: #eef1f5;
+      --pico-form-element-background-color: #ffffff;
+      --pico-form-element-active-background-color: #ffffff;
+      --pico-form-element-border-color: #d3d9e2;
+      --pico-form-element-active-border-color: var(--app-accent);
+      --pico-form-element-focus-color: var(--app-accent-soft);
+      --pico-form-element-color: var(--app-text);
+      --pico-form-element-placeholder-color: #9aa3b2;
+      --pico-primary: #1f5fd6;
+      --pico-primary-background: #2563eb;
+      --pico-primary-border: #2563eb;
+      --pico-primary-underline: rgba(31, 95, 214, 0.45);
+      --pico-primary-hover: #1745a3;
+      --pico-primary-hover-background: #1d4ed8;
+      --pico-primary-hover-border: #1d4ed8;
+      --pico-primary-hover-underline: #1745a3;
+      --pico-primary-focus: rgba(37, 99, 235, 0.3);
+      --pico-primary-inverse: #fff;
+      --pico-secondary: #5d6678;
+      --pico-secondary-background: #e6e9ef;
+      --pico-secondary-border: #e6e9ef;
+      --pico-secondary-hover: #3b4252;
+      --pico-secondary-hover-background: #d9dee6;
+      --pico-secondary-hover-border: #d9dee6;
+      --pico-secondary-focus: rgba(93, 102, 120, 0.25);
+      --pico-secondary-inverse: #1b2130;
+      --pico-contrast: #1b2130;
+      --pico-contrast-hover: #000;
+    }
+
+    /* ================================================================== */
+    /* Design layer: sidebar header, flat sections, cards, controls.        */
+    /* ================================================================== */
+    body { background: var(--app-bg); color: var(--app-text); }
+    #sidebar {
+      background: var(--app-bg);
+      border-right: 1px solid var(--app-border);
+      padding: 0 0.9rem 1.5rem;
+      gap: 0;
+    }
+
+    /* Draggable divider on the sidebar's right edge (double-click resets the width). */
+    #sidebar-resize {
+      position: absolute; top: 0; bottom: 0; z-index: 30;
+      left: calc(var(--sidebar-col) - 3px); width: 7px;
+      cursor: col-resize; touch-action: none;
+    }
+    #sidebar-resize::after {
+      content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px;
+      background: transparent; transition: background 0.15s, box-shadow 0.15s;
+    }
+    #sidebar-resize:hover::after, #sidebar-resize.dragging::after, #sidebar-resize:focus-visible::after {
+      background: var(--app-accent); box-shadow: 0 0 0 1px var(--app-accent);
+    }
+    #sidebar-resize:focus-visible { outline: none; }
+    body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
+
+    /* Header: brand, file buttons, current file — stays visible while the sidebar scrolls. */
+    .sidebar-head {
+      position: sticky; top: 0; z-index: 6;
+      background: var(--app-bg);
+      margin: 0 -0.9rem; padding: 0.8rem 0.9rem 0.6rem;
+      border-bottom: 1px solid var(--app-border);
+      display: flex; flex-direction: column; gap: 0.55rem;
+    }
+    .brand-row { display: flex; align-items: center; gap: 0.55rem; }
+    .brand-logo { width: 26px; height: 26px; flex-shrink: 0; }
+    .brand-logo .hole { fill: var(--app-bg); }
+    .brand-name { flex: 1; min-width: 0; line-height: 1.1; }
+    .brand-name strong { display: block; font-size: 1.22rem; font-weight: 700; letter-spacing: -0.015em; color: var(--app-text); }
+    .brand-name small { display: block; font-size: 0.7rem; color: var(--app-muted); letter-spacing: 0.01em; }
+    .icon-btn, .sidebar-head .help-btn {
+      width: 1.9rem; height: 1.9rem; padding: 0; margin: 0; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 50%; font-size: 0.9rem; line-height: 1; font-weight: 600;
+      background: transparent; color: var(--app-muted);
+      border: 1px solid var(--app-border-strong);
+    }
+    .icon-btn:hover, .icon-btn:focus-visible { color: var(--app-text); border-color: var(--app-accent); background: var(--app-accent-soft); }
+    .file-row { display: flex; gap: 0.35rem; }
+    .file-row button { margin: 0; padding: 0.32rem 0.7rem; font-size: 0.8rem; font-weight: 500; }
+    .file-row #save-config-as { margin-left: auto; }
+    .file-line { display: flex; align-items: center; gap: 0.35rem; font-size: 0.74rem; min-width: 0; }
+    .file-line .file-name { flex: 1; min-width: 0; }
+    body.unsaved .file-line::after { content: 'unsaved'; color: var(--app-warn); font-size: 0.68rem; font-weight: 600; flex-shrink: 0; }
+    .sidebar-meta { padding: 0.5rem 0 0.4rem; gap: 0.1rem; border-bottom: 1px solid var(--app-border); }
+
+    /* Sections: flat, separated by hairlines; the title row is the toggle. */
+    #sidebar > details {
+      border: 0; border-radius: 0; margin: 0;
+      border-bottom: 1px solid var(--app-border);
+      padding: 0.55rem 0 0.65rem;
+    }
+    #sidebar > details > summary {
+      display: flex; align-items: center; gap: 0.4rem;
+      min-height: 1.7rem; color: var(--app-muted); line-height: 1.25;
+      transition: color 0.12s;
+    }
+    #sidebar > details > summary:hover, #sidebar > details[open] > summary { color: var(--app-text); }
+    #sidebar > details > summary::after { order: 99; float: none; flex-shrink: 0; margin-left: 0.2rem; opacity: 0.7; }
+    #sidebar > details[open] > summary { margin-bottom: 0.55rem; }
+    #sidebar > details > summary:focus-visible { outline: 2px solid var(--app-accent-soft); outline-offset: 2px; border-radius: 4px; }
+    .sec-title { font-size: 0.74rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+    .sec-count {
+      font-size: 0.68rem; font-weight: 600; line-height: 1.5; padding: 0 0.45rem;
+      border-radius: 999px; background: var(--app-surface-2); color: var(--app-muted);
+      border: 1px solid var(--app-border);
+    }
+    .summary-spacer { flex: 1; }
+    #sidebar > details { scroll-margin-top: 7.5rem; }       /* not hidden under the sticky header */
+    .dof-head + .help-btn { align-self: flex-start; margin-top: 0.2rem; }
+    #sidebar > details > summary .help-btn { margin-left: 0.1rem; }
+
+    /* DOF sections: "DOF A" badge + the DOF's name (or its type) on the first line, type below. */
+    .dof-head { display: flex; flex-direction: column; min-width: 0; flex: 0 1 auto; gap: 0.1rem; }
+    .dof-line { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
+    .dof-badge {
+      flex-shrink: 0; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em;
+      padding: 0.05rem 0.4rem; border-radius: 4px;
+      background: var(--app-accent-soft); color: var(--app-accent); text-transform: uppercase;
+    }
+    .dof-title { font-size: 0.9rem; font-weight: 600; color: var(--app-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dof-sub { font-size: 0.72rem; font-weight: 400; color: var(--app-muted); padding-left: 0.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dof-sub:empty { display: none; }
+    #sidebar > details:not([open]) .dof-title { color: var(--app-muted); }
+
+    /* Cards (fixtures, magnets, sensors, parameters, outputs). */
+    #sidebar .item-card {
+      background: var(--app-surface);
+      border: 1px solid var(--app-border);
+      border-radius: var(--radius);
+      padding: 0.55rem 0.65rem;
+      margin-bottom: 0.5rem;
+    }
+    :root[data-theme="light"] #sidebar .item-card { box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+    #det-fixtures > .item-card { border-left: 3px solid var(--app-accent); }
+    #det-fixtures > .item-card .item-card { background: var(--app-surface-2); box-shadow: none; margin-bottom: 0.4rem; }
+    .item-label, .fixture-summary-name { font-size: 0.82rem; font-weight: 600; color: var(--app-text); }
+    .fixture-summary-name::before { content: none !important; }
+    details.item-card > summary.item-header::after { order: 99; float: none; margin-left: 0.3rem; opacity: 0.7; }
+    details.item-card > summary.item-header { gap: 0.3rem; }
+    .sub-label { font-size: 0.64rem; font-weight: 600; letter-spacing: 0.06em; margin: 0.4rem 0 0.15rem; }
+    #sidebar fieldset { border-color: var(--app-border); border-radius: var(--radius-sm); }
+
+    /* Compact inputs with a clear focus ring. */
+    #sidebar input[type="text"], #sidebar select, .xyz-row input, .axis-row input, .scalar-row input, .from-to-row input, .steps-label input {
+      border-radius: var(--radius-sm);
+    }
+    #sidebar input:focus, #sidebar select:focus, #sidebar textarea:focus {
+      box-shadow: 0 0 0 3px var(--app-accent-soft);
+    }
+
+    /* Add (dashed) and remove (ghost) buttons. */
+    #sidebar .btn-add {
+      --pico-background-color: transparent;
+      --pico-color: var(--app-muted);
+      --pico-border-color: var(--app-border-strong);
+      border-style: dashed; border-radius: var(--radius-sm);
+      font-weight: 500; margin-top: 0.15rem;
+    }
+    #sidebar .btn-add:not(:disabled):is(:hover, :focus-visible) {
+      --pico-background-color: var(--app-accent-soft);
+      --pico-color: var(--app-accent);
+      --pico-border-color: var(--app-accent);
+    }
+    #sidebar > .btn-add { margin: 0.55rem 0 0.2rem; }
+    #sidebar .btn-remove {
+      --pico-background-color: transparent;
+      --pico-color: var(--app-muted);
+      --pico-border-color: transparent;
+      border-radius: var(--radius-sm);
+    }
+    #sidebar .btn-remove:is(:hover, :focus-visible) {
+      --pico-background-color: rgba(242, 85, 90, 0.12);
+      --pico-color: var(--app-danger);
+      --pico-border-color: transparent;
+    }
+    #sidebar .dof-remove { float: none; flex-shrink: 0; }
+
+    /* Plot strip. */
+    #plots { background: var(--app-plot-bg); }
+    .dof-panel { border-right-color: var(--app-border); }
+    .plot-toolbar { background: var(--app-bg); border-bottom-color: var(--app-border); padding: 0.3rem 0.55rem; }
+    .plot-toolbar button { border-radius: var(--radius-sm); }
+    .zoom-head, #zoom-traces { border-bottom-color: var(--app-border); }
+    .zoom-head { background: var(--app-bg); }
+
+    /* Dialogs. */
+    #help-dialog > article, #about-dialog > article, #saveas-dialog > article {
+      background: var(--app-surface); border: 1px solid var(--app-border); box-shadow: var(--app-shadow);
+    }
+    #help-dialog .help-head { background: var(--app-bg); }
   </style>
 </head>
 
@@ -681,6 +961,8 @@
     <aside id="sidebar">
       <!-- Configuration sections will be injected here -->
     </aside>
+    <div id="sidebar-resize" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"
+         title="Drag to resize the panel · double-click to reset"></div>
 
     <!-- ============================================================ -->
     <!-- MAIN                                                           -->
@@ -753,7 +1035,8 @@
          program you started (local version). Configurations, results and exports are <strong>never
          uploaded</strong>: <em>Load</em> reads the file locally, <em>Save</em> and <em>Export CSV</em>
          save to your disk. So that a reload doesn't lose your work, each browser tab also keeps a
-         working copy of its design in that tab's own session storage, inside the browser.</p>
+         working copy of its design in that tab's own session storage, inside the browser, and the
+         browser remembers your display choices (light/dark theme, panel width) in its local storage.</p>
       <p>The page has no analytics, cookies or tracking, and its security policy only allows it to
          connect to its own site and to the CDN that serves the open-source libraries it uses. You can
          check this in your browser's developer tools (Network tab) or in the source code.</p>
@@ -864,22 +1147,49 @@
     }
     const MAX_DOFS = 4;
     function dofLabel(i) { return String.fromCharCode(65 + i); }   // 0->A, 1->B, ...
-    // Optional free-text `description` of a DOF ("Vertical magnet travel"): shown truncated next to
-    // its label (sidebar summary, slider) and in full in tooltips. Cosmetic: editing it keeps plots.
-    const DOF_DESC_MAX = 60;
-    function dofDescription(i) {
+    // Optional free-text `name` of a DOF ("Dial rotation"): the title of its sidebar section (type
+    // under it), next to its slider label, and in full in tooltips. Cosmetic: editing it keeps plots.
+    // (Configs saved before it was called `name` have `description`; migrateConfig renames it.)
+    const DOF_NAME_MAX = 60;
+    function dofName(i) {
       const d = config.dofs[i];
-      return d && typeof d.description === 'string' ? d.description.trim() : '';
+      return d && typeof d.name === 'string' ? d.name.trim() : '';
+    }
+    function dofTypeText(i) {
+      const d = config.dofs[i];
+      if (!d) return '';
+      const t = DOF_TYPE_LABELS[d.type] || d.type;
+      return d.type === 'parameter' && d.param ? `${t} (${d.param})` : t;
     }
     function dofTooltip(i) {
-      const desc = dofDescription(i);
-      return desc ? `DOF ${dofLabel(i)}: ${desc}` : `DOF ${dofLabel(i)}`;
+      const name = dofName(i);
+      return name ? `DOF ${dofLabel(i)}: ${name}` : `DOF ${dofLabel(i)}`;
     }
 
     // Per-sensor identity color, shared by the sidebar swatch, the 3D loop, and the plot trace.
     // Declared here (not in the Plotly section) because the sidebar and Three.js builders both
     // reference it from earlier in the file.
-    const TRACE_COLORS = ['#5588ff','#ff5566','#44ddaa','#ffaa33','#cc77ff','#66ddff'];
+    // Mid-tone colours, readable on both the light and the dark theme (traces keep their colour
+    // when the theme changes).
+    const TRACE_COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#a855f7', '#06b6d4'];
+    // Theme constants (used by the first renderSidebar; the switching code is near the bottom).
+    const THEME_KEY = 'magnetsim.theme';
+    const THEME_NEXT = { auto: 'light', light: 'dark', dark: 'auto' };
+    const THEME_INFO = {
+      auto:  { icon: '◐', text: 'automatic (follows your system)' },
+      light: { icon: '☀', text: 'light' },
+      dark:  { icon: '☾', text: 'dark' }
+    };
+    const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    function themePref() {
+      const p = document.documentElement.dataset.themePref;
+      return p in THEME_INFO ? p : 'auto';
+    }
+    function themeButtonHTML() {
+      const p = themePref(), info = THEME_INFO[p];
+      const tip = `Theme: ${info.text} — click for ${THEME_INFO[THEME_NEXT[p]].text}`;
+      return `<button type="button" id="theme-toggle" class="icon-btn" title="${tip}" aria-label="${tip}">${info.icon}</button>`;
+    }
     function sensorColor(i) { return TRACE_COLORS[i % TRACE_COLORS.length]; }
     // Display label shared by the plot legend and the 3D tooltip, e.g. "Sensor 1 · hy".
     function sensorLabel(i) {
@@ -1790,6 +2100,9 @@
       const allIdx = loaded.fixtures.map((_, i) => i);
       loaded.dofs = loaded.dofs.filter(Boolean).map(d => {
         const out = Object.assign(defaultDOF(), d);
+        // The optional DOF name was first saved as `description`.
+        if (out.name == null && typeof out.description === 'string') out.name = out.description;
+        delete out.description;
         if (!Array.isArray(d.fixtures)) out.fixtures = allIdx.slice();
         return out;
       });
@@ -2052,7 +2365,7 @@
         ? config.fixtures.map(buildFixtureCard).join('')
         : '<p class="empty-msg">No fixtures added.</p>';
       return `<details id="det-fixtures" open>
-        <summary>Fixtures (${config.fixtures.length})<button type="button" class="help-btn" data-help="fixtures" title="Help: fixtures and magnets" aria-label="Help: fixtures and magnets">?</button></summary>
+        <summary><span class="sec-title">Fixtures</span><span class="sec-count">${config.fixtures.length}</span><button type="button" class="help-btn" data-help="fixtures" title="Help: fixtures and magnets" aria-label="Help: fixtures and magnets">?</button><span class="summary-spacer"></span></summary>
         ${body}
         <button type="button" id="add-fixture" class="btn-add outline">+ Add Fixture</button>
       </details>`;
@@ -2091,7 +2404,7 @@
           </div>`).join('')
         : '<p class="empty-msg">No parameters. Add one, then use its name in any numeric field.</p>';
       return `<details id="det-params" open>
-        <summary>Parameters (${config.params.length})<button type="button" class="help-btn" data-help="params" title="Help: parameters and expressions" aria-label="Help: parameters and expressions">?</button></summary>
+        <summary><span class="sec-title">Parameters</span><span class="sec-count">${config.params.length}</span><button type="button" class="help-btn" data-help="params" title="Help: parameters and expressions" aria-label="Help: parameters and expressions">?</button><span class="summary-spacer"></span></summary>
         ${body}
         <button type="button" id="add-param" class="btn-add outline">+ Add Parameter</button>
         ${EXPR_HELP}
@@ -2130,9 +2443,9 @@
           ${numInput(`${key}.steps`, dof.steps, 1)}
         </label>`;
 
-      const descRow = `<div class="sub-label">Description — optional</div>
-        <input type="text" class="dof-desc-input" data-path="${key}.description" value="${escAttr(dof.description || '')}"
-               maxlength="${DOF_DESC_MAX}" placeholder="e.g. Vertical magnet travel" autocomplete="off">`;
+      const descRow = `<div class="sub-label">Name — optional</div>
+        <input type="text" class="dof-desc-input" data-path="${key}.name" value="${escAttr(dof.name || '')}"
+               maxlength="${DOF_NAME_MAX}" placeholder="e.g. Vertical magnet travel" autocomplete="off">`;
 
       let body;
       if (isParam) {
@@ -2172,7 +2485,11 @@
           ${rangeRows(isRot ? 'deg' : 'mm')}`;
       }
       return `<details id="det-dof-${i}" open>
-        <summary title="${escAttr(dofTooltip(i))}">DOF ${label} — ${DOF_TYPE_LABELS[dof.type] || dof.type}${isParam && dof.param ? ` (${escHtml(dof.param)})` : ''}<button type="button" class="help-btn" data-help="dofs" title="Help: degrees of freedom" aria-label="Help: degrees of freedom">?</button>${removeBtn}<span class="dof-summary-desc">${escHtml(dofDescription(i))}</span></summary>
+        <summary title="${escAttr(dofTooltip(i))}">
+          <span class="dof-head">
+            <span class="dof-line"><span class="dof-badge">DOF ${label}</span><span class="dof-title">${escHtml(dofName(i) || dofTypeText(i))}</span></span>
+            <span class="dof-sub">${escHtml(dofName(i) ? dofTypeText(i) : '')}</span>
+          </span><button type="button" class="help-btn" data-help="dofs" title="Help: degrees of freedom" aria-label="Help: degrees of freedom">?</button><span class="summary-spacer"></span>${removeBtn}</summary>
         ${body}
       </details>`;
     }
@@ -2205,18 +2522,18 @@
         ? config.sensors.map(buildSensorItem).join('')
         : '<p class="empty-msg">No sensors added.</p>';
       return `<details id="det-sensors">
-        <summary>Sensors (${config.sensors.length})<button type="button" class="help-btn" data-help="sensors" title="Help: sensors" aria-label="Help: sensors">?</button></summary>
+        <summary><span class="sec-title">Sensors</span><span class="sec-count">${config.sensors.length}</span><button type="button" class="help-btn" data-help="sensors" title="Help: sensors" aria-label="Help: sensors">?</button><span class="summary-spacer"></span></summary>
         ${body}
         <button type="button" id="add-sensor" class="btn-add outline">+ Add Sensor</button>
       </details>`;
     }
 
-    const OUTPUT_COLORS = ['#ffffff', '#ffe066', '#ff8fd0', '#9dff8a'];
+    const OUTPUT_COLORS = ['#ec4899', '#84cc16', '#f97316', '#94a3b8'];
     function outputColor(i) { return OUTPUT_COLORS[i % OUTPUT_COLORS.length]; }
 
     function buildJsonSection() {
       return `<details id="det-json">
-        <summary>Advanced: JSON<button type="button" class="help-btn" data-help="json" title="Help: the JSON editor" aria-label="Help: the JSON editor">?</button></summary>
+        <summary><span class="sec-title">Advanced: JSON</span><button type="button" class="help-btn" data-help="json" title="Help: the JSON editor" aria-label="Help: the JSON editor">?</button><span class="summary-spacer"></span></summary>
         <p class="hint">The whole design as Save writes it (formulas as typed; slider positions are not
           shown and stay as they are). Edit it here, then <strong>Apply</strong> (Ctrl+Enter).</p>
         <div class="json-wrap">
@@ -2402,7 +2719,7 @@
           </div>`).join('')
         : '<p class="empty-msg">No outputs. An output is a formula of sensor values, DOF values (dofA…), parameters and other outputs (e.g. S0 - S1), plotted and exported with every sweep. See Expression syntax in Parameters.</p>';
       return `<details id="det-outputs" open>
-        <summary>Outputs (${config.outputs.length})<button type="button" class="help-btn" data-help="outputs" title="Help: outputs" aria-label="Help: outputs">?</button></summary>
+        <summary><span class="sec-title">Outputs</span><span class="sec-count">${config.outputs.length}</span><button type="button" class="help-btn" data-help="outputs" title="Help: outputs" aria-label="Help: outputs">?</button><span class="summary-spacer"></span></summary>
         ${body}
         <p class="hint" id="output-vars"></p>
         <button type="button" id="add-output" class="btn-add outline">+ Add Output</button>
@@ -2415,20 +2732,24 @@
       document.querySelectorAll('#sidebar details[id]').forEach(d => { openMap[d.id] = d.open; });
 
       document.getElementById('sidebar').innerHTML = `
-        <div class="sidebar-toolbar">
-          <strong>Magnet Sim</strong>
-          <div style="display:flex;gap:0.3rem;">
-            <button type="button" id="load-config" class="outline contrast tb-btn" title="Open a design file (Ctrl+O)">Load</button>
-            <button type="button" id="save-config" class="outline tb-btn">Save</button>
-            <button type="button" id="save-config-as" class="outline secondary tb-btn" title="Save to a new file (Ctrl+Shift+S)">Save as…</button>
+        <div class="sidebar-head">
+          <div class="brand-row">
+            <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0 0 20z" fill="#e04848"/><path d="M12 2a10 10 0 0 1 0 20z" fill="#3a66db"/><circle class="hole" cx="12" cy="12" r="3.6"/></svg>
+            <span class="brand-name"><strong>Magnet Sim</strong><small>Magnetic field · Hall sensors</small></span>
+            ${themeButtonHTML()}
             <button type="button" class="help-btn" data-help="start" title="Help: how to use this tool" aria-label="Help: how to use this tool">?</button>
           </div>
+          <div class="file-row">
+            <button type="button" id="load-config" class="outline secondary" title="Open a design file (Ctrl+O)">Load</button>
+            <button type="button" id="save-config">Save</button>
+            <button type="button" id="save-config-as" class="outline secondary" title="Save to a new file (Ctrl+Shift+S)">Save as…</button>
+          </div>
+          <div class="file-line"><span id="file-name" class="file-name"></span></div>
         </div>
         <div class="sidebar-meta">
           ${engineBadgeHTML()}
           <button type="button" id="privacy-link" data-open-about
                   title="Nothing you design or simulate is uploaded — click for details">🔒 Your designs stay on your computer</button>
-          <span id="file-name" class="file-name"></span>
         </div>
         ${buildParamsSection()}
         ${buildFixturesSection()}
@@ -2452,7 +2773,7 @@
     // Edits that change only labels or how results are DISPLAYED. They re-resolve and redraw
     // but must not clear the plots: renaming a sensor or editing an output formula should
     // update the existing sweep, not throw it away.
-    const COSMETIC_PATH = /^(fixtures\.\d+\.name|sensors\.\d+\.name|params\.\d+\.description|dofs\.\d+\.description|outputs\.)/;
+    const COSMETIC_PATH = /^(fixtures\.\d+\.name|sensors\.\d+\.name|params\.\d+\.description|dofs\.\d+\.name|outputs\.)/;
 
     function notifyCosmeticChange() {
       draftChanged();
@@ -2484,8 +2805,8 @@
             const span = document.querySelector(`#det-fixture-${m[1]} .fixture-summary-name`);
             if (span) span.textContent = t.value || `Fixture ${m[1]}`;
           }
-          const md = path.match(/^dofs\.(\d+)\.description$/);
-          if (md) showDofDescription(+md[1]);
+          const md = path.match(/^dofs\.(\d+)\.name$/);
+          if (md) showDofName(+md[1]);
           if (COSMETIC_PATH.test(path)) notifyCosmeticChange();
           else                          notifyConfigChange();
         });
@@ -2899,7 +3220,7 @@
 
       document.getElementById('dof-sliders').innerHTML = state.dofs.map((d, i) => `
         <div class="dof-slider-row">
-          <span id="slider-${i}-label" title="${escAttr(dofTooltip(i))}">DOF ${dofLabel(i)}<span class="dof-desc">${escHtml(dofDescription(i))}</span></span>
+          <span id="slider-${i}-label" title="${escAttr(dofTooltip(i))}">DOF ${dofLabel(i)}<span class="dof-desc">${escHtml(dofName(i))}</span></span>
           <input type="range" id="slider-${i}" min="0" max="${d.steps}" value="${prev[i] ?? 0}" step="1">
           <span id="slider-${i}-val">${prev[i] ?? 0}</span>
           <span id="slider-${i}-phys" class="slider-phys"></span>
@@ -3027,10 +3348,45 @@
       return sprite;
     }
 
+    // Colours of the 3D view and the plots for the current theme (see applyTheme).
+    function themeColors() {
+      return document.documentElement.dataset.theme === 'light'
+        ? { gridCenter: 0x8c98ad, gridMajor: 0xb3bccb, gridMinor: 0xdbe0e8, arrow: 0xc98500, arrowHover: 0x111827,
+            paper: '#ffffff', plot: '#ffffff', axis: '#5d6678', grid: '#e7eaf0', zero: '#c9d0da',
+            title: '#1b2130', titleOld: '#9aa2b1', font: '#4a5366', hoverBg: '#ffffff', hoverBorder: '#c9d0da' }
+        : { gridCenter: 0x4f6591, gridMajor: 0x2d3a54, gridMinor: 0x192030, arrow: 0xffd84a, arrowHover: 0xffffff,
+            paper: '#0f1218', plot: '#0f1218', axis: '#8b95a9', grid: '#20263a', zero: '#364056',
+            title: '#dfe4ee', titleOld: '#6b7385', font: '#a7b0c2', hoverBg: '#181c25', hoverBorder: '#364056' };
+    }
+
+    let gridGroup = null;
+    function buildGrids() {
+      // Grid on XY plane (Three.js GridHelper lies in XZ by default; rotate to XY for Z-up).
+      // Primary: 10 mm spacing over 100 mm; secondary: 1 mm, dimmer, slightly lower (no Z-fighting).
+      if (gridGroup) {
+        scene.remove(gridGroup);
+        gridGroup.children.forEach(g => { g.geometry.dispose(); g.material.dispose(); });
+      }
+      const c = themeColors();
+      gridGroup = new THREE.Group();
+      const gridPrimary = new THREE.GridHelper(100, 10, c.gridCenter, c.gridMajor);
+      gridPrimary.rotation.x = Math.PI / 2;
+      const gridSecondary = new THREE.GridHelper(100, 100, c.gridMinor, c.gridMinor);
+      gridSecondary.rotation.x = Math.PI / 2;
+      gridSecondary.position.z = -0.05;
+      // Drawn first and without depth, like a backdrop: magnets below the z = 0 plane stay solid
+      // instead of being striped by the grid lines in front of them.
+      for (const g of [gridSecondary, gridPrimary]) { g.material.depthWrite = false; g.renderOrder = -1; }
+      gridGroup.add(gridSecondary, gridPrimary);
+      scene.add(gridGroup);
+    }
+
     function initThreeScene() {
       const viewportEl = document.getElementById('viewport');
 
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      // Transparent canvas: the viewport's CSS background (a theme gradient) shows through.
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setClearColor(0x000000, 0);
       renderer.setPixelRatio(window.devicePixelRatio);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       viewportEl.appendChild(renderer.domElement);
@@ -3045,22 +3401,12 @@
       controls.dampingFactor = 0.05;
 
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x0a0a12);
       scene.add(new THREE.AmbientLight(0xffffff, 0.6));
       const sun = new THREE.DirectionalLight(0xffffff, 1.2);
       sun.position.set(40, 80, 40);
       scene.add(sun);
 
-      // Grid on XY plane (Three.js GridHelper lies in XZ by default; rotate to XY for Z-up)
-      // Primary: 10 mm spacing over 100 mm (10 divisions)
-      const gridPrimary = new THREE.GridHelper(100, 10, 0x4466aa, 0x334466);
-      gridPrimary.rotation.x = Math.PI / 2;
-      scene.add(gridPrimary);
-      // Secondary: 1 mm spacing over 100 mm (100 divisions), dimmer; slight z-offset avoids Z-fighting
-      const gridSecondary = new THREE.GridHelper(100, 100, 0x1e2a3a, 0x1e2a3a);
-      gridSecondary.rotation.x = Math.PI / 2;
-      gridSecondary.position.z = -0.05;
-      scene.add(gridSecondary);
+      buildGrids();
 
       // Corner axes gizmo (separate scene rendered in a small viewport overlay)
       axesScene = new THREE.Scene();
@@ -3085,12 +3431,10 @@
       const _ray = new THREE.Raycaster();
       const _mouse = new THREE.Vector2();
       const tooltipEl = document.getElementById('viewport-tooltip');
-      const ARROW_NORMAL = 0xffff44;
-      const ARROW_HOVER  = 0xffffff;
       let _hoveredArrow = null;
 
       function clearArrowHighlight() {
-        if (_hoveredArrow) { _hoveredArrow.setColor(ARROW_NORMAL); _hoveredArrow = null; }
+        if (_hoveredArrow) { _hoveredArrow.setColor(themeColors().arrow); _hoveredArrow = null; }
       }
 
       renderer.domElement.addEventListener('mousemove', e => {
@@ -3111,7 +3455,7 @@
           const arrow = hit.userData.arrowHelper ?? null;
           if (arrow !== _hoveredArrow) {
             clearArrowHighlight();
-            if (arrow) { arrow.setColor(ARROW_HOVER); _hoveredArrow = arrow; }
+            if (arrow) { arrow.setColor(themeColors().arrowHover); _hoveredArrow = arrow; }
           }
         } else {
           tooltipEl.style.display = 'none';
@@ -3296,7 +3640,7 @@
       axDir.normalize();
 
       const group = new THREE.Group();
-      group.add(new THREE.ArrowHelper(axDir, new THREE.Vector3(), 5, 0xffff44, 1.8, 1.0));
+      group.add(new THREE.ArrowHelper(axDir, new THREE.Vector3(), 5, themeColors().arrow, 1.8, 1.0));
 
       // Unlit material so the loop renders the exact hex the plot trace uses.
       const mat = new THREE.MeshBasicMaterial({ color: sensorColor(si), side: THREE.DoubleSide });
@@ -3601,16 +3945,20 @@
       const outdated = !h.live;
       const k = big ? 1.4 : 1;   // font scale
 
-      const axisStyle = { color: '#888', gridcolor: '#223', tickfont: { size: Math.round(9 * k) } };
+      const c = themeColors();
+      const axisStyle = { color: c.axis, gridcolor: c.grid, zerolinecolor: c.zero, linecolor: c.zero,
+                          tickfont: { size: Math.round(9 * k) } };
       const layout = {
         title: { text: outdated ? `${h.title}  — outdated` : h.title,
-                 font: { size: Math.round(11 * k), color: outdated ? '#777' : '#ccc' } },
+                 font: { size: Math.round(11 * k), color: outdated ? c.titleOld : c.title } },
         xaxis: { title: dofAxisTitle(dof, dofIndex), ...axisStyle },
         yaxis: { title: 'B (mT)', ...axisStyle, hoverformat: '.4f' },
         margin: big ? { t: 50, l: 70, r: hasRight ? 70 : 20, b: 60 }
                     : { t: 28, l: 44, r: hasRight ? 44 : 8, b: 38 },
-        paper_bgcolor: '#0a0a12', plot_bgcolor: '#0d0d1c',
-        font: { color: '#aaa', size: Math.round(10 * k) },
+        paper_bgcolor: c.paper, plot_bgcolor: c.plot,
+        font: { color: c.font, size: Math.round(10 * k) },
+        hoverlabel: { bgcolor: c.hoverBg, bordercolor: c.hoverBorder, font: { color: c.title } },
+        modebar: { bgcolor: 'rgba(0,0,0,0)', color: c.axis, activecolor: c.title },
         legend: { font: { size: Math.round(9 * k) }, bgcolor: 'rgba(0,0,0,0)', x: hasRight ? (big ? 1.05 : 1.08) : 1.02 },
         hovermode: 'x unified'
       };
@@ -3946,15 +4294,19 @@
       return null;
     }
 
-    // Refresh every place that shows DOF i's description (called while its field is typed in,
-    // since a cosmetic edit re-renders neither the sidebar nor the sliders).
+    // Refresh every place that shows DOF i's name (called while its field is typed in, since a
+    // cosmetic edit re-renders neither the sidebar nor the sliders).
     function markSliderDescriptions() {
-      document.getElementById('dof-sliders').classList.toggle('has-desc', state.dofs.some((_, k) => dofDescription(k)));
+      document.getElementById('dof-sliders').classList.toggle('has-desc', state.dofs.some((_, k) => dofName(k)));
     }
-    function showDofDescription(i) {
-      const desc = dofDescription(i), tip = dofTooltip(i);
+    function showDofName(i) {
+      const desc = dofName(i), tip = dofTooltip(i);
       const sum = document.querySelector(`#det-dof-${i} > summary`);
-      if (sum) { sum.title = tip; sum.querySelector('.dof-summary-desc').textContent = desc; }
+      if (sum) {
+        sum.title = tip;
+        sum.querySelector('.dof-title').textContent = desc || dofTypeText(i);
+        sum.querySelector('.dof-sub').textContent = desc ? dofTypeText(i) : '';
+      }
       const lab = document.getElementById(`slider-${i}-label`);
       if (lab) { lab.title = tip; lab.querySelector('.dof-desc').textContent = desc; }
       markSliderDescriptions();
@@ -3971,7 +4323,7 @@
         const btn    = document.getElementById(`simulate-${i}`);
         if (!btn) return;
         btn.disabled = reason !== null;
-        btn.title    = reason || (dofDescription(i) ? dofTooltip(i) : '');
+        btn.title    = reason || (dofName(i) ? dofTooltip(i) : '');
         if (reason !== null) {
           document.getElementById(`status-${i}`).textContent = reason;
         }
@@ -4040,6 +4392,70 @@
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && zoomedDof !== null && !document.querySelector('dialog[open]')) { e.preventDefault(); closePlotZoom(); }
     });
+
+    // ---- Theme: auto (follows the system) / light / dark ----
+    // The choice is a display preference kept in localStorage (not part of any design); <head>
+    // applies it before the first paint, applyTheme() when it changes.
+    function applyTheme(pref) {
+      const root = document.documentElement;
+      root.dataset.themePref = pref;
+      root.dataset.theme = pref === 'dark' || (pref === 'auto' && darkQuery.matches) ? 'dark' : 'light';
+      const btn = document.getElementById('theme-toggle');
+      if (btn) btn.outerHTML = themeButtonHTML();
+      buildGrids();
+      rebuildScene();                              // sensor arrows take the theme's colour
+      state.dofs.forEach((_, i) => renderPlot(i));
+    }
+    document.addEventListener('click', e => {
+      if (!e.target.closest('#theme-toggle')) return;
+      const next = THEME_NEXT[themePref()];
+      try { if (next === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, next); } catch { /* not kept */ }
+      applyTheme(next);
+      document.getElementById('theme-toggle')?.focus();
+    });
+    darkQuery.addEventListener('change', () => { if (themePref() === 'auto') applyTheme('auto'); });
+
+    // ---- Resizable sidebar (drag its right edge; double-click resets; arrow keys when focused) ----
+    {
+      const KEY = 'magnetsim.sidebarWidth', DEFAULT_W = 340;
+      const handle  = document.getElementById('sidebar-resize');
+      const sidebar = document.getElementById('sidebar');
+      const root    = document.documentElement;
+      let drag = null, raf = 0;
+      const setWidth = w => {
+        w = Math.round(Math.max(260, Math.min(w, window.innerWidth * 0.6)));
+        root.style.setProperty('--sidebar-w', w + 'px');
+        if (!raf) raf = requestAnimationFrame(() => { raf = 0; window.dispatchEvent(new Event('resize')); });
+      };
+      const keep = () => { try { localStorage.setItem(KEY, String(sidebar.offsetWidth)); } catch { /* not kept */ } };
+      handle.addEventListener('pointerdown', e => {
+        drag = { x: e.clientX, w: sidebar.offsetWidth };
+        handle.setPointerCapture(e.pointerId);
+        handle.classList.add('dragging');
+        document.body.classList.add('col-resizing');
+        e.preventDefault();
+      });
+      handle.addEventListener('pointermove', e => { if (drag) setWidth(drag.w + e.clientX - drag.x); });
+      const end = () => {
+        if (!drag) return;
+        drag = null;
+        handle.classList.remove('dragging');
+        document.body.classList.remove('col-resizing');
+        keep();
+      };
+      handle.addEventListener('pointerup', end);
+      handle.addEventListener('pointercancel', end);
+      handle.addEventListener('dblclick', () => {
+        setWidth(DEFAULT_W);
+        try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+      });
+      handle.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        setWidth(sidebar.offsetWidth + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 60 : 20));
+        keep();
+      });
+    }
 
     // ---- Resizable divider between viewport and plots ----
     {

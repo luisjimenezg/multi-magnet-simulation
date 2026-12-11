@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Help — Multi-Magnet Simulation</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <script>
+    // Same theme as the app (its choice is kept in localStorage; 'auto' follows the system).
+    (function () {
+      var pref = 'auto'; try { pref = localStorage.getItem('magnetsim.theme') || 'auto'; } catch (e) {}
+      var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
   <style>
     /* Standalone view only. Inside the app the content of #help-content is shown in the help
        dialog, styled by index.html's .help-body rules. */
@@ -74,9 +82,14 @@ axes.</p>
   <li><strong>Sidebar (left)</strong> — the design, in collapsible sections: Parameters, Fixtures (each
       with its magnets), DOFs, Sensors, Outputs. <strong>Load</strong> / <strong>Save</strong> /
       <strong>Save as…</strong> and <strong>?</strong> (this help) are at the top; each section title has its own <strong>?</strong>.
-      The engine line and the 🔒 line open the <em>About</em> dialog.</li>
+      The engine line and the 🔒 line open the <em>About</em> dialog. Drag the sidebar's right edge to
+      make it wider or narrower (double-click the edge to reset it).</li>
+  <li><strong>Theme</strong> — the round button next to <strong>?</strong> switches between
+      <em>automatic</em> ◐ (follows your system's light/dark setting), <em>light</em> ☀ and
+      <em>dark</em> ☾. The 3D view and the plots follow it. The theme and the sidebar width are
+      remembered by this browser; they are not part of the design file.</li>
   <li><strong>3D view (top right)</strong> — magnets are drawn red (north) and blue (south); sensors are
-      a yellow arrow (sensitive axis) with a ring. Drag to orbit, right-drag to pan, scroll to zoom.
+      an amber arrow (sensitive axis) with a ring in the sensor's colour. Drag to orbit, right-drag to pan, scroll to zoom.
       Hover a magnet or sensor to see its name.</li>
   <li><strong>DOF sliders</strong> — one per DOF, over the 3D view: step number and physical value.</li>
   <li><strong>Plot strip (bottom right)</strong> — one panel per DOF. Drag the divider above it to make
@@ -192,9 +205,9 @@ slider over the 3D view and its own plot panel.</p>
       <strong>axis position</strong> is a point the axis passes through.</li>
   <li><strong>Range</strong> — <em>from</em> and <em>to</em> in mm (translation), degrees (rotation) or
       parameter units; <strong>steps</strong> intervals give steps + 1 points.</li>
-  <li><strong>Description</strong> (optional, up to 60 characters) — e.g. <em>Vertical magnet
-      travel</em>. Shown next to the slider and the section title; hover them or the Simulate button to
-      read it whole.</li>
+  <li><strong>Name</strong> (optional, up to 60 characters) — e.g. <em>Dial rotation</em>. It becomes
+      the section title (with the type under it) and is shown next to the slider; hover them or the
+      Simulate button to read it whole. Formulas still refer to the DOF as <code>dofA</code>, <code>dofB</code>…</li>
 </ul>
 <p><strong>Local or world?</strong> If the fixture is tilted, a local translation along Z follows the
 tilt, while a world translation along Z goes straight up. Use local for movements that belong to the
@@ -423,7 +436,8 @@ parameter variants to CSV in one run (see the README).</p>
 </ul>
 <p>🔒 <strong>Your designs stay on your computer</strong> in both cases: nothing you design, compute
 or export is uploaded, and the page has no analytics or cookies. The working copy of each tab (see
-<a href="#help-files">Unsaved work</a>) is kept by the browser in that tab only. Click the 🔒 line in the sidebar for
+<a href="#help-files">Unsaved work</a>) is kept by the browser in that tab only; the theme and sidebar
+width are remembered by the browser too. Click the 🔒 line in the sidebar for
 the details and the link to download the local version (needs Python 3.11+; unzip and double-click
 <code>start_server.bat</code> on Windows or run <code>sh start_server.sh</code> on macOS / Linux).</p>
 </section>

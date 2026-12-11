@@ -114,9 +114,13 @@ values. You can also load them with the sidebar **Load** button instead of the U
 
 The app has three main areas:
 
-- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load / Save / Save as… buttons, **?** (Help) and, last, a collapsed *Advanced: JSON* editor. Under them, the active calculation engine and the 🔒 privacy line (both open an *About* dialog with the privacy details, the source code and the local-version download).
+- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load / Save / Save as… buttons, **?** (Help), the theme button and, last, a collapsed *Advanced: JSON* editor. Under them, the active calculation engine and the 🔒 privacy line (both open an *About* dialog with the privacy details, the source code and the local-version download). Drag its right edge to resize it (double-click resets).
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
+
+**Theme** — the round button next to **?** cycles *automatic* ◐ (follows the system's light/dark
+setting), *light* ☀ and *dark* ☾; the 3D view and the plots follow it. The theme and the sidebar width
+are display preferences kept in the browser's `localStorage`, not in design files.
 
 **Help** — the **?** next to the file buttons opens a help window over the app (close it with ✕, Esc, a
 click outside, or the browser's **Back** button) with a guided start, worked examples for every section and troubleshooting tips.
@@ -329,10 +333,11 @@ fixtures stay put while that DOF is swept. A newly added fixture is checked for 
 by default, and a newly added DOF drives **all** existing fixtures by default. In a config file this
 is stored as a `fixtures` array of fixture indices on each DOF (e.g. `"fixtures": [0]`).
 
-Each DOF can also have an optional **Description** (up to 60 characters, e.g. *Vertical magnet
-travel*; stored as `"description"`). It is shown, shortened if needed, under the DOF's section title
-and next to its slider label; hover the label, the section title or the **Simulate** button to read
-it in full. Editing it does not clear the plots.
+Each DOF can also have an optional **Name** (up to 60 characters, e.g. *Dial rotation*; stored as
+`"name"` — files saved while it was called *Description* (`"description"`) are converted on load). It
+becomes the DOF's section title, with the type under it, and is shown next to its slider label; hover
+the label, the section title or the **Simulate** button to read it in full. Editing it does not clear
+the plots.
 
 Each DOF has five types:
 
