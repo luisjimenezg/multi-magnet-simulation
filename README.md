@@ -28,7 +28,7 @@ identical either way (verified to ≤ 1e-8 mT — see [`experiments/`](experimen
 ### Privacy: your designs stay on your computer
 
 Both versions compute everything on the user's own computer. Configurations, results and exports
-are never uploaded — **Load** reads the file locally, **Store** and **Export CSV** save to disk.
+are never uploaded — **Load** reads the file locally, **Save** and **Export CSV** save to disk.
 Each browser tab keeps a working copy of its design in its own `sessionStorage` (inside the browser,
 that tab only) so a reload doesn't lose it.
 The published site has no analytics or cookies, and its Content-Security-Policy
@@ -114,11 +114,11 @@ values. You can also load them with the sidebar **Load** button instead of the U
 
 The app has three main areas:
 
-- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load/Store buttons and **?** (Help). Under them, the active calculation engine and the 🔒 privacy line (both open an *About* dialog with the privacy details, the source code and the local-version download).
+- **Sidebar (left)** — collapsible sections for parameters, fixtures (each with its own magnets), DOFs, sensors and outputs, plus Load / Save / Save as… buttons, **?** (Help) and, last, a collapsed *Advanced: JSON* editor. Under them, the active calculation engine and the 🔒 privacy line (both open an *About* dialog with the privacy details, the source code and the local-version download).
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
 
-**Help** — the **?** next to Load/Store opens a help window over the app (close it with ✕, Esc, a
+**Help** — the **?** next to the file buttons opens a help window over the app (close it with ✕, Esc, a
 click outside, or the browser's **Back** button) with a guided start, worked examples for every section and troubleshooting tips.
 Each sidebar section title, and the enlarged plot view, has its own small **?** that opens the help at
 that topic. The same content is the standalone page [`help.html`](help.html) (*Open in a new tab*).
@@ -163,7 +163,7 @@ outer_d/2 + 1        -pitch/2        gap + 0.5        sqrt(a^2 + b^2)
 - Arrow Up/Down still step a field that holds a plain number (Shift = ×10).
 
 Expressions are evaluated by a small built-in parser, not JavaScript `eval`, so a shared config file
-cannot run code. Store saves the formulas as typed.
+cannot run code. Save keeps the formulas as typed.
 
 ---
 
@@ -414,16 +414,27 @@ Click **Load** in the sidebar toolbar and select a `.json` file. The app ships w
 
 ### Saving a config
 
-Click **Store** to download the current configuration as `magnet_sim_config.json`.
+**Load** (Ctrl+O) opens a design file; **Save** (Ctrl+S) and **Save as…** (Ctrl+Shift+S) write one.
+In Chrome and Edge (File System Access API) Load and Save as… use the system dialogs and Save writes
+back to the same file in place; Firefox and Safari can't write files from a page, so there Save / Save
+as… ask for a name (default: the loaded file's name, else `magnet_sim_config.json`) and download it.
+**Export CSV** also uses the Save dialog in Chrome/Edge. The current file name is shown under the
+buttons and in the tab title.
+
+**Advanced: JSON** — the last sidebar section (collapsed) shows the design as JSON and follows the form
+while untouched. Edits apply on **Apply** / Ctrl+Enter through the same path as Load; it's checked as you
+type (syntax errors with line/column, structure errors that block Apply, and formula errors named like
+the form, which don't). Format and Revert buttons; pending edits survive form changes with a note.
 
 ### Unsaved work
 
-A **●** on **Store** marks changes since the design was last stored, loaded or opened from a link.
+A **●** on **Save** (and in the tab title) marks changes since the design was last saved, loaded or
+opened from a link; it clears only once the file was actually written.
 Each browser tab keeps a working copy of its design (and slider positions) in `sessionStorage`, so
 **Reload**, **Back** then **Forward**, or reopening a closed tab restores it — even when the page was
 opened with `?config=` (the working copy wins over the link on a reload). Tabs are independent. With
 unsaved changes, leaving the page shows the browser's *Leave site?* confirmation. The copy disappears
-when the tab is closed for good, so **Store** remains the way to keep a design. Results are not kept:
+when the tab is closed for good, so **Save** remains the way to keep a design. Results are not kept:
 simulate again after a reload.
 
 ### Config file format

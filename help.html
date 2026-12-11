@@ -59,7 +59,7 @@ movement and plot what each sensor reads.</p>
       where their sliders are. One line per sensor appears in the plot.</li>
   <li>Change something in the sidebar (a dimension, a position…). The plot dims and says
       <em>outdated</em>; simulate again to refresh it.</li>
-  <li><strong>Export CSV</strong> downloads the numbers; <strong>Store</strong> saves the whole design as
+  <li><strong>Export CSV</strong> saves the numbers; <strong>Save</strong> saves the whole design as
       a JSON file you can <strong>Load</strong> later.</li>
 </ol>
 <p>Units everywhere: <strong>mm</strong>, <strong>degrees</strong>, <strong>mT</strong>. Coordinates
@@ -72,8 +72,8 @@ axes.</p>
 <h2>The screen</h2>
 <ul>
   <li><strong>Sidebar (left)</strong> — the design, in collapsible sections: Parameters, Fixtures (each
-      with its magnets), DOFs, Sensors, Outputs. <strong>Load</strong> / <strong>Store</strong> and
-      <strong>?</strong> (this help) are at the top; each section title has its own <strong>?</strong>.
+      with its magnets), DOFs, Sensors, Outputs. <strong>Load</strong> / <strong>Save</strong> /
+      <strong>Save as…</strong> and <strong>?</strong> (this help) are at the top; each section title has its own <strong>?</strong>.
       The engine line and the 🔒 line open the <em>About</em> dialog.</li>
   <li><strong>3D view (top right)</strong> — magnets are drawn red (north) and blue (south); sensors are
       a yellow arrow (sensitive axis) with a ring. Drag to orbit, right-drag to pan, scroll to zoom.
@@ -339,14 +339,29 @@ in the plot and an empty CSV cell.</p>
 <!-- ============================================================ -->
 <section id="help-files">
 <h2>Config files &amp; links</h2>
-<p><strong>Store</strong> downloads the design as <code>magnet_sim_config.json</code> — formulas as
-typed, plus the slider positions. <strong>Load</strong> opens one from your disk. Files are read and
-written locally, never uploaded.</p>
+<p>A design file is JSON: the whole design with formulas as typed, plus the slider positions. Files
+are read and written locally, never uploaded. The file in use is shown under the buttons (📄) and in
+the browser tab's title.</p>
+<ul>
+  <li><strong>Load</strong> (<kbd>Ctrl</kbd>+<kbd>O</kbd>) opens a design file. With unsaved changes
+      it asks first.</li>
+  <li><strong>Save</strong> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) — in <strong>Chrome and Edge</strong>,
+      writes back to the file you loaded or last saved, in place, with no questions (the browser asks
+      once for permission to edit that file). If there is no such file yet, it works like
+      <em>Save as…</em>.</li>
+  <li><strong>Save as…</strong> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>) — in Chrome and Edge, the
+      system's Save dialog: choose any folder and name. In <strong>Firefox and Safari</strong>, which don't
+      let web pages write files, you choose the name and the file goes to your Downloads folder (so does
+      <em>Save</em> there).</li>
+  <li><strong>Export CSV</strong> uses the Save dialog the same way in Chrome and Edge; elsewhere it
+      downloads <code>dofA_sweep.csv</code> and so on.</li>
+</ul>
 
 <h3>Unsaved work</h3>
 <ul>
-  <li>A <strong>●</strong> on <strong>Store</strong> means the design has changed since it was last
-      stored, loaded or opened from a link.</li>
+  <li>A <strong>●</strong> on <strong>Save</strong> (and in the tab title) means the design has changed
+      since it was last saved, loaded or opened from a link. It clears only once the file has really been
+      written.</li>
   <li>Each browser tab keeps its own working copy of the design, so <strong>Reload</strong>, going
       <strong>Back</strong> and then <strong>Forward</strong>, or reopening a closed tab
       (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>) brings it back as you left it — slider
@@ -355,7 +370,26 @@ written locally, never uploaded.</p>
   <li>With unsaved changes, closing the tab or leaving the page asks for confirmation first (the
       browser's own <em>Leave site?</em> message).</li>
   <li>The working copy lives only in that browser tab and is gone once the tab is closed for good:
-      use <strong>Store</strong> to keep a design.</li>
+      use <strong>Save</strong> to keep a design.</li>
+</ul>
+
+<h3 id="help-json">Advanced: JSON</h3>
+<p>The last sidebar section, closed by default, shows the whole design as JSON — exactly what
+<em>Save</em> writes, minus the slider positions. Handy to copy a design into an e-mail, paste one in,
+or make many similar edits at once (search and replace in your own editor, then paste back).</p>
+<ul>
+  <li>While you don't type in it, it follows the form: every change in the sidebar shows up there.</li>
+  <li>Your edits are used only when you press <strong>Apply</strong> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>).
+      Apply works like loading a file: older formats are upgraded, the sliders keep their positions,
+      the plots become <em>outdated</em> and Save gets its ●.</li>
+  <li>It is checked as you type, below the box: JSON mistakes with their line and column (the line
+      number turns red), missing or wrong parts (no <code>"dofs"</code>, an unknown shape or DOF type…) —
+      these block Apply — and formula problems named like in the form (an unknown name, a circular
+      reference), which don't: after Apply those fields simply show red.</li>
+  <li>If you change the form while you have edits here, your edits are kept and a note says so:
+      Apply replaces the form's changes, <strong>Revert</strong> drops your edits.</li>
+  <li><strong>Format</strong> re-indents valid JSON; <kbd>Tab</kbd> indents inside the box. Drag the box's
+      corner to make it taller.</li>
 </ul>
 <p>A link can load a design and run it. Parameters go after <code>?</code> or, to keep them out of the
 web host's logs, after <code>#</code>:</p>

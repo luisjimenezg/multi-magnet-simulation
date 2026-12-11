@@ -241,8 +241,47 @@
     #about-dialog footer { margin: 1rem 0 0; padding: 0.6rem 0 0; display: flex; gap: 0.5rem; justify-content: flex-end; }
     #about-dialog footer > * { margin: 0; }
     .about-close { float: right; margin: 0; padding: 0.1rem 0.55rem; }
-    /* Unsaved changes: a dot on Store (see draftChanged). */
-    body.unsaved #store-config::after { content: ' ●'; color: #fa3; font-size: 0.7em; vertical-align: middle; }
+    /* Unsaved changes: a dot on Save (see draftChanged). */
+    body.unsaved #save-config::after { content: ' ●'; color: #fa3; font-size: 0.7em; vertical-align: middle; }
+    .sidebar-toolbar .tb-btn { padding: 0.25rem 0.5rem; font-size: 0.8rem; }
+    .file-name {
+      color: var(--pico-muted-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* Advanced: JSON editor (bottom of the sidebar). The gutter and the textarea share font
+       metrics and scroll together, so line numbers stay aligned. */
+    .json-wrap {
+      display: flex; border: 1px solid var(--pico-muted-border-color); border-radius: 4px;
+      overflow: hidden; margin-bottom: 0.3rem; background: var(--pico-form-element-background-color);
+      height: 18rem; min-height: 6rem; resize: vertical;     /* drag the corner to make it taller */
+    }
+    .json-wrap pre, .json-wrap textarea {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.72rem;
+      line-height: 1.35; margin: 0; padding: 0.3rem 0.4rem; border: 0; border-radius: 0;
+    }
+    .json-gutter {
+      flex-shrink: 0; min-width: 2.4em; text-align: right; color: var(--pico-muted-color);
+      background: var(--pico-muted-border-color); overflow: hidden; user-select: none; white-space: pre;
+    }
+    .json-gutter .err { color: #fff; background: #c33; display: inline-block; width: 100%; }
+    #json-editor {
+      flex: 1; height: 100%; min-height: 0; resize: none; white-space: pre; overflow: auto;
+      background: transparent; box-shadow: none;
+    }
+    .json-status { font-size: 0.72rem; margin-bottom: 0.3rem; }
+    .json-status ul { margin: 0.1rem 0 0; padding-left: 1rem; }
+    .json-status li { margin: 0; list-style: disc; }
+    .json-status .bad  { color: #e55; }
+    .json-status .warn { color: #d90; }
+    .json-status .ok   { color: #3a3; }
+    .json-actions { display: flex; gap: 0.3rem; }
+    #saveas-dialog { background-color: rgba(0, 0, 0, 0.6); backdrop-filter: none; }
+    #saveas-dialog > article { width: min(26rem, 90vw); padding: 1rem 1.2rem; margin: 0; }
+    #saveas-dialog h3 { font-size: 1rem; margin-bottom: 0.4rem; }
+    #saveas-dialog p { font-size: 0.8rem; margin-bottom: 0.5rem; }
+    #saveas-dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; margin: 0.6rem 0 0; padding: 0; }
+    #saveas-dialog footer button { margin: 0; }
+    .json-actions button { margin: 0; padding: 0.2rem 0.6rem; font-size: 0.78rem; }
 
     /* Help: help.html's #help-content shown in a large dialog (✕, Esc or a backdrop click close it).
        The "?" buttons (data-help="<section>") open it at that section. */
@@ -677,6 +716,20 @@
 
   </div><!-- /#app -->
 
+  <!-- Save as… name prompt for browsers without a Save dialog (askFileName). -->
+  <dialog id="saveas-dialog" aria-labelledby="saveas-title">
+    <article>
+      <h3 id="saveas-title">Save the design as</h3>
+      <p>This browser saves files to your <strong>Downloads</strong> folder. (Chrome and Edge let you
+         choose the folder and save back to the same file.)</p>
+      <input type="text" id="saveas-name" autocomplete="off" spellcheck="false" aria-label="File name">
+      <footer>
+        <button type="button" class="outline secondary" data-saveas-cancel>Cancel</button>
+        <button type="button" data-saveas-ok>Save</button>
+      </footer>
+    </article>
+  </dialog>
+
   <!-- Help: filled from help.html on first open (openHelp). -->
   <dialog id="help-dialog" aria-labelledby="help-title">
     <article>
@@ -698,7 +751,7 @@
       <h3>🔒 Your designs stay on your computer</h3>
       <p>Every calculation runs on this computer — in your browser (web version) or in the Python
          program you started (local version). Configurations, results and exports are <strong>never
-         uploaded</strong>: <em>Load</em> reads the file locally, <em>Store</em> and <em>Export CSV</em>
+         uploaded</strong>: <em>Load</em> reads the file locally, <em>Save</em> and <em>Export CSV</em>
          save to your disk. So that a reload doesn't lose your work, each browser tab also keeps a
          working copy of its design in that tab's own session storage, inside the browser.</p>
       <p>The page has no analytics, cookies or tracking, and its security policy only allows it to
@@ -867,7 +920,7 @@
     }
 
     // TWO copies of the configuration:
-    //   config — what the user edits and what Store saves. Any numeric field may hold a number
+    //   config — what the user edits and what Save writes. Any numeric field may hold a number
     //            OR an expression string ("outer_d/2 + 1") using the parameters.
     //   state  — config with every expression evaluated to a number (resolveConfig). The scene,
     //            poses, sweeps, sliders and backend payload read ONLY this copy, so none of them
@@ -883,10 +936,14 @@
     // ---- Unsaved work: per-tab draft + "unsaved changes" ----
     // The design is kept in sessionStorage, which belongs to this browser TAB only: two tabs never
     // overwrite each other, and Reload / Back-then-Forward / reopening a closed tab bring the work
-    // back. Nothing leaves the browser. `savedSnapshot` = the config as last Stored, Loaded or
-    // opened from a link; when the current config differs the Store button shows a dot and leaving
+    // back. Nothing leaves the browser. `savedSnapshot` = the config as last Saved, Loaded or
+    // opened from a link; when the current config differs the Save button shows a dot and leaving
     // the page asks for confirmation (the browser's own "Leave site?" dialog).
     const DRAFT_KEY = 'magnetsim.draft.v1';
+    const CONFIG_DEFAULT_NAME = 'magnet_sim_config.json';
+    // The file the design came from / was last saved to. `handle` (File System Access API, Chrome/
+    // Edge) lets Save write that file again in place; null = Save asks where to save.
+    let currentFile = { name: CONFIG_DEFAULT_NAME, handle: null };
     let savedSnapshot = null;     // set at startup (bootstrap) and by markSaved()
     let draftTimer = null;
     function configSnapshot() { return JSON.stringify(config); }
@@ -896,12 +953,14 @@
       clearTimeout(draftTimer); draftTimer = null;
       try {
         sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-          config, sliderSteps: currentSteps(), savedSnapshot, savedAt: Date.now()
+          config, sliderSteps: currentSteps(), savedSnapshot, fileName: currentFile.name, savedAt: Date.now()
         }));
       } catch { /* storage full or disabled: the leave warning still protects the work */ }
     }
     function draftChanged() {
       document.body.classList.toggle('unsaved', hasUnsavedChanges());
+      updateFileUI();
+      refreshJsonEditor();
       if (savedSnapshot === null) return;          // still starting up
       clearTimeout(draftTimer);
       draftTimer = setTimeout(saveDraft, 400);
@@ -1622,17 +1681,90 @@
     // SECTION: Config file I/O
     // ================================================================
 
-    function storeConfig() {
-      // Save the RAW config, so expressions are kept as typed (not their current values).
-      const payload = Object.assign({}, config, { sliderSteps: currentSteps() });
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url  = URL.createObjectURL(blob);
-      const a    = document.createElement('a');
-      a.href     = url;
-      a.download = 'magnet_sim_config.json';
-      a.click();
-      URL.revokeObjectURL(url);
+    // ---- Files: Load / Save / Save as… ----
+    // Where the browser has the File System Access API (Chrome, Edge, Opera on desktop), Load and
+    // Save as… use the system's Open/Save dialogs and keep the file's handle, so Save writes the
+    // same file again in place. Elsewhere (Firefox, Safari) Load uses a file input and Save/Save
+    // as… ask for a name and download the file. Either way the file goes straight between the
+    // browser and the disk; nothing is uploaded.
+    // Checked at each use (not once at load), so it is easy to stub in tests.
+    function hasFsApi() { return typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function'; }
+    const JSON_TYPES = [{ description: 'Magnet Sim design', accept: { 'application/json': ['.json'] } }];
+    const CSV_TYPES  = [{ description: 'CSV table', accept: { 'text/csv': ['.csv'] } }];
+
+    function configText() {
+      // The RAW config, so expressions are kept as typed (not their current values).
+      return JSON.stringify(Object.assign({}, config, { sliderSteps: currentSteps() }), null, 2);
+    }
+    function downloadText(text, type, name) {
+      const url = URL.createObjectURL(new Blob([text], { type }));
+      Object.assign(document.createElement('a'), { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    async function writeToHandle(handle, text) {
+      const w = await handle.createWritable();
+      await w.write(text);
+      await w.close();
+    }
+    function fileError(e, what) {
+      if (e && e.name === 'AbortError') return;       // the user cancelled the dialog
+      alert(`${what} failed: ${(e && e.message) || e}`);
+    }
+    async function saveConfig() {
+      if (!currentFile.handle) return saveConfigAs();
+      try { await writeToHandle(currentFile.handle, configText()); markSaved(); }
+      catch (e) { fileError(e, `Saving ${currentFile.name}`); }
+    }
+    async function saveConfigAs() {
+      const text = configText();
+      if (hasFsApi()) {
+        try {
+          const handle = await window.showSaveFilePicker({ suggestedName: currentFile.name, types: JSON_TYPES });
+          await writeToHandle(handle, text);
+          currentFile = { name: handle.name, handle };
+          markSaved();
+        } catch (e) { fileError(e, 'Saving'); }
+        return;
+      }
+      let name = await askFileName(currentFile.name);
+      if (name === null) return;
+      name = name.trim().replace(/[\\/:*?"<>|]+/g, '_') || CONFIG_DEFAULT_NAME;
+      if (!/\.json$/i.test(name)) name += '.json';
+      downloadText(text, 'application/json', name);
+      currentFile = { name, handle: null };
       markSaved();
+    }
+    function askFileName(suggested) {
+      // Browsers without a Save dialog: ask for the name in the app's own small dialog (not
+      // prompt(), which some embedded browsers don't support). -> Promise<string | null>.
+      const dlg = document.getElementById('saveas-dialog');
+      const input = document.getElementById('saveas-name');
+      input.value = suggested;
+      return new Promise(resolve => {
+        const done = value => { dlg.removeEventListener('close', onClose); dlg.close(); resolve(value); };
+        const onClose = () => done(null);
+        dlg.addEventListener('close', onClose);
+        dlg.onclick = e => {
+          if (e.target === dlg || e.target.closest('[data-saveas-cancel]')) done(null);
+          else if (e.target.closest('[data-saveas-ok]')) done(input.value);
+        };
+        input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); done(input.value); } };
+        dlg.showModal();
+        input.focus();
+        input.setSelectionRange(0, input.value.replace(/\.json$/i, '').length);   // select the name, not ".json"
+      });
+    }
+
+    function updateFileUI() {
+      const save = document.getElementById('save-config');
+      if (save) save.title = (currentFile.handle ? `Save to ${currentFile.name}` : 'Save to a file') + ' (Ctrl+S)'
+                            + (hasUnsavedChanges() ? ' — ● unsaved changes' : '');
+      const label = document.getElementById('file-name');
+      if (label) {
+        label.textContent = `📄 ${currentFile.name}`;
+        label.title = currentFile.handle ? `Save writes this file` : `Save will ask where to save`;
+      }
+      document.title = `${hasUnsavedChanges() ? '● ' : ''}${currentFile.name} — Magnet Sim`;
     }
 
     function migrateConfig(loaded) {
@@ -1708,27 +1840,41 @@
       return false;
     }
 
-    function loadConfig() {
+    async function loadConfig() {
+      if (hasUnsavedChanges() && !confirm('The current design has unsaved changes. Open another file anyway?')) return;
+      if (hasFsApi()) {
+        try {
+          const [handle] = await window.showOpenFilePicker({ types: JSON_TYPES, multiple: false });
+          const file = await handle.getFile();
+          openConfigText(await file.text(), file.name, handle);
+        } catch (e) { fileError(e, 'Opening the file'); }
+        return;
+      }
       const input  = document.createElement('input');
       input.type   = 'file';
       input.accept = '.json,application/json';
-      input.addEventListener('change', () => {
+      input.addEventListener('change', async () => {
         const file = input.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = e => {
-          try {
-            const loaded = JSON.parse(e.target.result);
-            if (!applyConfig(loaded)) alert('Config file is missing required fields.');
-            else markSaved();
-          } catch {
-            alert('Could not parse config file.');
-          }
-        };
-        reader.readAsText(file);
+        if (file) openConfigText(await file.text(), file.name, null);
       });
       input.click();
     }
+    function openConfigText(text, name, handle) {
+      let loaded;
+      try { loaded = JSON.parse(text); } catch { alert('Could not parse config file.'); return; }
+      if (!applyConfig(loaded)) { alert('Config file is missing required fields.'); return; }
+      currentFile = { name, handle };
+      markSaved();
+    }
+
+    // Ctrl/Cmd+S = Save, Ctrl/Cmd+Shift+S = Save as…, Ctrl/Cmd+O = Load (instead of the browser's
+    // "save page" / "open file").
+    document.addEventListener('keydown', e => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 's') { e.preventDefault(); (e.shiftKey ? saveConfigAs : saveConfig)(); }
+      else if (k === 'o' && !e.shiftKey) { e.preventDefault(); loadConfig(); }
+    });
 
 
     // ================================================================
@@ -2068,6 +2214,165 @@
     const OUTPUT_COLORS = ['#ffffff', '#ffe066', '#ff8fd0', '#9dff8a'];
     function outputColor(i) { return OUTPUT_COLORS[i % OUTPUT_COLORS.length]; }
 
+    function buildJsonSection() {
+      return `<details id="det-json">
+        <summary>Advanced: JSON<button type="button" class="help-btn" data-help="json" title="Help: the JSON editor" aria-label="Help: the JSON editor">?</button></summary>
+        <p class="hint">The whole design as Save writes it (formulas as typed; slider positions are not
+          shown and stay as they are). Edit it here, then <strong>Apply</strong> (Ctrl+Enter).</p>
+        <div class="json-wrap">
+          <pre class="json-gutter" id="json-gutter" aria-hidden="true">1</pre>
+          <textarea id="json-editor" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off"
+                    aria-label="Design as JSON"></textarea>
+        </div>
+        <div id="json-status" class="json-status" aria-live="polite"></div>
+        <div class="json-actions">
+          <button type="button" id="json-apply" title="Use this JSON as the design (Ctrl+Enter)">Apply</button>
+          <button type="button" id="json-format" class="outline secondary" title="Re-indent the JSON">Format</button>
+          <button type="button" id="json-revert" class="outline secondary" title="Discard the edits made here">Revert</button>
+        </div>
+      </details>`;
+    }
+
+    // ---- Advanced: JSON editor ----
+    // Form -> JSON: while the editor holds no edits of its own (jsonEdit === null) it shows the
+    // live config and follows every change. JSON -> form: edits are only used on Apply (they are
+    // invalid most of the time while typing), through applyConfig — the same path as Load. If the
+    // form changes while there are pending edits here, the edits are kept and a note says so.
+    let jsonEdit = null;          // { text, base: config snapshot when editing began } | null
+    let jsonCheckTimer = null;
+    function configJson() { return JSON.stringify(config, null, 2); }
+
+    function refreshJsonEditor() {
+      const det = document.getElementById('det-json');
+      const ta  = document.getElementById('json-editor');
+      if (!det || !ta || !det.open) return;          // filled when the section is opened
+      const text = jsonEdit ? jsonEdit.text : configJson();
+      if (ta.value !== text) ta.value = text;
+      showJsonCheck();
+    }
+
+    function checkConfigJson(text) {
+      // -> { obj, errors: [...] (block Apply), warnings: [...], line }
+      const res = { obj: null, errors: [], warnings: [], line: null };
+      let obj;
+      try { obj = JSON.parse(text); }
+      catch (e) {
+        const msg = String(e.message || e);
+        let line = null, col = null, m;
+        if ((m = /line (\d+) column (\d+)/i.exec(msg))) { line = +m[1]; col = +m[2]; }
+        else if ((m = /position (\d+)/i.exec(msg))) {
+          const before = text.slice(0, +m[1]).split('\n');
+          line = before.length; col = before[before.length - 1].length + 1;
+        }
+        res.line = line;
+        res.errors.push(`JSON syntax: ${msg.replace(/^JSON\.parse: /, '').replace(/\s*\(line \d+ column \d+\)/i, '').replace(/\s+in JSON at position \d+/i, '')}`
+                        + (line ? ` — line ${line}, column ${col}` : ''));
+        return res;
+      }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        res.errors.push('The design must be a JSON object: { "fixtures": […], "sensors": […], "dofs": […] }');
+        return res;
+      }
+      for (const k of ['fixtures', 'sensors', 'dofs', 'params', 'outputs']) {
+        if (obj[k] !== undefined && !Array.isArray(obj[k])) res.errors.push(`"${k}" must be a list [ … ]`);
+      }
+      if (res.errors.length) return res;
+      let clone;
+      try { clone = migrateConfig(structuredClone(obj)); }
+      catch (e) { res.errors.push(`Not a valid design: ${e.message || e}`); return res; }
+      for (const k of ['fixtures', 'sensors']) if (!Array.isArray(clone[k])) res.errors.push(`"${k}" is missing`);
+      if (!clone.dofs.length) res.errors.push('"dofs" needs at least one DOF');
+      if (clone.dofs.length > MAX_DOFS) res.errors.push(`At most ${MAX_DOFS} DOFs (found ${clone.dofs.length})`);
+      const SHAPES = ['cylinder', 'cuboid', 'ring', 'sphere'];
+      (clone.fixtures || []).forEach((f, fi) => (f.magnets || []).forEach((m, mi) => {
+        if (!SHAPES.includes(m.shape)) res.errors.push(`Fixture ${fi} › Magnet ${mi}: unknown shape "${m.shape}" (${SHAPES.join(', ')})`);
+      }));
+      clone.dofs.forEach((d, k) => {
+        if (!(d.type in DOF_TYPE_LABELS)) res.errors.push(`DOF ${dofLabel(k)}: unknown type "${d.type}" (${Object.keys(DOF_TYPE_LABELS).join(', ')})`);
+      });
+      if (res.errors.length) return res;
+      // The app's own checks — the same ones that turn form fields red. Not blocking, like the form.
+      try {
+        const { errors } = resolveConfig(clone, currentSteps(), null);
+        errors.forEach((msg, path) => res.warnings.push(`${prettyPath(path, clone)}: ${msg}`));
+      } catch (e) { res.errors.push(`Not a valid design: ${e.message || e}`); return res; }
+      res.obj = obj;
+      return res;
+    }
+
+    function showJsonCheck() {
+      const ta = document.getElementById('json-editor');
+      const status = document.getElementById('json-status');
+      if (!ta || !status) return;
+      const r = jsonEdit ? checkConfigJson(ta.value) : { errors: [], warnings: [], line: null };
+      const list = (items, cls) => items.length
+        ? `<ul class="${cls}">${items.slice(0, 6).map(t => `<li>${escHtml(t)}</li>`).join('')}${items.length > 6 ? `<li>… and ${items.length - 6} more</li>` : ''}</ul>` : '';
+      let head;
+      if (!jsonEdit)               head = '<span class="ok">✓ Same as the form.</span>';
+      else if (r.errors.length)    head = '<span class="bad">✗ Can\'t apply yet:</span>';
+      else if (r.warnings.length)  head = '<span class="warn">⚠ Valid JSON; these fields will show an error after Apply:</span>';
+      else                         head = '<span class="ok">✓ Valid — Apply to use it.</span>';
+      const stale = jsonEdit && jsonEdit.base !== configSnapshot()
+        ? '<div class="warn">The form has changed since you started editing here: Apply replaces those changes, Revert discards your edits.</div>' : '';
+      status.innerHTML = head + list(r.errors, 'bad') + list(r.warnings, 'warn') + stale;
+      document.getElementById('json-apply').disabled = !jsonEdit || r.errors.length > 0;
+      document.getElementById('json-revert').disabled = !jsonEdit;
+      updateJsonGutter(r.line);
+    }
+
+    function updateJsonGutter(errLine = null) {
+      const ta = document.getElementById('json-editor'), g = document.getElementById('json-gutter');
+      if (!ta || !g) return;
+      const n = ta.value.split('\n').length;
+      let html = '';
+      for (let i = 1; i <= n; i++) html += (i === errLine ? `<span class="err">${i}</span>` : i) + (i < n ? '\n' : '');
+      g.innerHTML = html + '\n';     // extra line: room for a horizontal scrollbar
+      g.scrollTop = ta.scrollTop;
+    }
+
+    function applyJson() {
+      const ta = document.getElementById('json-editor');
+      const r = checkConfigJson(ta.value);
+      if (r.errors.length || !r.obj) { showJsonCheck(); return; }
+      const obj = r.obj;
+      if (!Array.isArray(obj.sliderSteps)) obj.sliderSteps = currentSteps();   // keep the slider positions
+      const saved = jsonEdit;
+      jsonEdit = null;                                 // from now on the editor follows the form again
+      if (!applyConfig(obj)) { jsonEdit = saved; showJsonCheck(); }
+    }
+
+    function attachJsonEditorListeners() {
+      const det = document.getElementById('det-json');
+      const ta  = document.getElementById('json-editor');
+      det.addEventListener('toggle', () => { if (det.open) refreshJsonEditor(); });
+      ta.addEventListener('input', () => {
+        if (!jsonEdit) jsonEdit = { text: ta.value, base: configSnapshot() };
+        jsonEdit.text = ta.value;
+        updateJsonGutter();
+        clearTimeout(jsonCheckTimer);
+        jsonCheckTimer = setTimeout(showJsonCheck, 250);
+      });
+      ta.addEventListener('scroll', () => { document.getElementById('json-gutter').scrollTop = ta.scrollTop; });
+      ta.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); applyJson(); }
+        else if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();                          // indent instead of leaving the field
+          document.execCommand('insertText', false, '  ');
+        }
+      });
+      document.getElementById('json-apply').addEventListener('click', applyJson);
+      document.getElementById('json-revert').addEventListener('click', () => { jsonEdit = null; refreshJsonEditor(); });
+      document.getElementById('json-format').addEventListener('click', () => {
+        let obj;
+        try { obj = JSON.parse(ta.value); } catch { showJsonCheck(); return; }
+        const text = JSON.stringify(obj, null, 2);
+        if (text === ta.value) return;
+        if (!jsonEdit) jsonEdit = { text, base: configSnapshot() };
+        jsonEdit.text = ta.value = text;
+        showJsonCheck();
+      });
+    }
+
     function buildOutputsSection() {
       const body = config.outputs.length
         ? config.outputs.map((o, i) => `<div class="item-card">
@@ -2113,8 +2418,9 @@
         <div class="sidebar-toolbar">
           <strong>Magnet Sim</strong>
           <div style="display:flex;gap:0.3rem;">
-            <button type="button" id="load-config" class="outline contrast">Load</button>
-            <button type="button" id="store-config" class="outline" title="Save the design to a file (● = unsaved changes)">Store</button>
+            <button type="button" id="load-config" class="outline contrast tb-btn" title="Open a design file (Ctrl+O)">Load</button>
+            <button type="button" id="save-config" class="outline tb-btn">Save</button>
+            <button type="button" id="save-config-as" class="outline secondary tb-btn" title="Save to a new file (Ctrl+Shift+S)">Save as…</button>
             <button type="button" class="help-btn" data-help="start" title="Help: how to use this tool" aria-label="Help: how to use this tool">?</button>
           </div>
         </div>
@@ -2122,12 +2428,14 @@
           ${engineBadgeHTML()}
           <button type="button" id="privacy-link" data-open-about
                   title="Nothing you design or simulate is uploaded — click for details">🔒 Your designs stay on your computer</button>
+          <span id="file-name" class="file-name"></span>
         </div>
         ${buildParamsSection()}
         ${buildFixturesSection()}
         ${buildDOFsSection()}
         ${buildSensorsSection()}
         ${buildOutputsSection()}
+        ${buildJsonSection()}
       `;
 
       // Restore open states (undefined key → HTML attribute default)
@@ -2137,6 +2445,8 @@
 
       attachSidebarListeners();
       updateExprAnnotations();
+      updateFileUI();
+      refreshJsonEditor();
     }
 
     // Edits that change only labels or how results are DISPLAYED. They re-resolve and redraw
@@ -2199,7 +2509,9 @@
 
       document.getElementById('load-config').addEventListener('click', loadConfig);
       sidebar.querySelectorAll('[data-open-about]').forEach(b => b.addEventListener('click', openAbout));
-      document.getElementById('store-config').addEventListener('click', storeConfig);
+      document.getElementById('save-config').addEventListener('click', saveConfig);
+      document.getElementById('save-config-as').addEventListener('click', saveConfigAs);
+      attachJsonEditorListeners();
 
       document.getElementById('add-param').addEventListener('click', () => {
         const taken = new Set(config.params.map(p => p.name));
@@ -3419,12 +3731,19 @@
       return [header, ...rows].join('\n');
     }
 
-    function downloadCSV(dofIndex, sweep) {
-      const blob = new Blob([buildCSV(sweep)], { type: 'text/csv' });
-      const url  = URL.createObjectURL(blob);
-      const a    = Object.assign(document.createElement('a'), { href: url, download: `dof${dofLabel(dofIndex)}_sweep.csv` });
-      a.click();
-      URL.revokeObjectURL(url);
+    async function downloadCSV(dofIndex, sweep, askWhere = false) {
+      // askWhere (the Export CSV button): the system Save dialog where available. URL-driven
+      // exports (automate_export.py) always download directly.
+      const name = `dof${dofLabel(dofIndex)}_sweep.csv`;
+      const text = buildCSV(sweep);
+      if (askWhere && hasFsApi()) {
+        try {
+          const handle = await window.showSaveFilePicker({ suggestedName: name, types: CSV_TYPES });
+          await writeToHandle(handle, text);
+        } catch (e) { fileError(e, 'Exporting the CSV'); }
+        return;
+      }
+      downloadText(text, 'text/csv', name);
     }
 
     function retirePlots() {
@@ -3587,16 +3906,16 @@
       return sweep;
     }
 
-    function prettyPath(path) {
+    function prettyPath(path, cfg = config) {
       // "fixtures.0.magnets.1.diameter" -> "Fixture 0 › Magnet 1 › diameter"
       const p = path.split('.'), out = [];
       for (let i = 0; i < p.length; i++) {
         const k = p[i], n = +p[i + 1];
-        if (k === 'fixtures')     { out.push(config.fixtures[n]?.name || `Fixture ${n}`); i++; }
+        if (k === 'fixtures')     { out.push(cfg.fixtures?.[n]?.name || `Fixture ${n}`); i++; }
         else if (k === 'magnets') { out.push(`Magnet ${n}`); i++; }
-        else if (k === 'sensors') { out.push(sensorLabel(n)); i++; }
+        else if (k === 'sensors') { out.push(cfg === config ? sensorLabel(n) : (cfg.sensors?.[n]?.name || `Sensor ${n}`)); i++; }
         else if (k === 'dofs')    { out.push(`DOF ${dofLabel(n)}`); i++; }
-        else if (k === 'params')  { out.push(`parameter ${config.params[n]?.name || n}`); i++; }
+        else if (k === 'params')  { out.push(`parameter ${cfg.params?.[n]?.name || n}`); i++; }
         else out.push(k);
       }
       return out.join(' › ');
@@ -3707,7 +4026,7 @@
       if (!btn) return;
       const i = +btn.dataset.dofIndex;
       if (btn.dataset.act === 'sim')      runSweep(i);
-      else if (btn.dataset.act === 'exp') { if (lastSweeps[i]) downloadCSV(i, lastSweeps[i]); }
+      else if (btn.dataset.act === 'exp') { if (lastSweeps[i]) downloadCSV(i, lastSweeps[i], true); }
       else if (btn.dataset.act === 'zoom') openPlotZoom(i);
     });
 
@@ -3781,6 +4100,7 @@
             const resp   = await fetch(configFile);
             const loaded = await resp.json();
             if (!applyConfig(loaded)) console.warn('[URL params] Config missing required fields:', configFile);
+            else currentFile = { name: configFile.split(/[\\/]/).pop() || CONFIG_DEFAULT_NAME, handle: null };
           } catch (e) {
             console.warn('[URL params] Failed to load config:', configFile, e);
           }
@@ -3850,6 +4170,7 @@
       if (draft && (nav !== 'navigate' || !linkHasDesign)
           && applyConfig(Object.assign(draft.config, { sliderSteps: draft.sliderSteps }))) {
         savedSnapshot = typeof draft.savedSnapshot === 'string' ? draft.savedSnapshot : configSnapshot();
+        if (typeof draft.fileName === 'string' && draft.fileName) currentFile = { name: draft.fileName, handle: null };
         window.__sim_export = {};
         window.__sim_export_ready = true;
       } else {
