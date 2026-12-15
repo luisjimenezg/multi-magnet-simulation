@@ -166,6 +166,9 @@ outer_d/2 + 1        -pitch/2        gap + 0.5        sqrt(a^2 + b^2)
 - Below each parameter its current value is shown, and which DOF slider sets it, if any.
 - Operators `+ - * / ^` (also `**`), parentheses, constant `pi`; functions `sqrt abs sign min max
   hypot round floor ceil exp ln log10`.
+- Typographic signs from pasted text (`−` minus, `– —` dashes, `× · ÷`, `π`, `² ³`, full-width
+  brackets, zero-width spaces) are read as their plain equivalents; pasting into a field replaces
+  them. Any other unusual character is an error naming its code point.
 - **Trig uses degrees**, like the rest of the app: `sin cos tan` take degrees, `asin acos atan
   atan2(y, x)` return degrees.
 - `steps` and `polePairs` must evaluate to whole numbers.

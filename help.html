@@ -128,6 +128,11 @@ with a <a href="#help-dofs">parameter DOF</a>.</p>
 <ul>
   <li>Operators <code>+ - * / ^</code> (<code>**</code> also works) and parentheses; constant
       <code>pi</code>.</li>
+  <li>Text copied from documents, PDFs or web pages often has typographic signs instead: the minus
+      sign <code>−</code>, dashes <code>– —</code>, <code>× · ÷</code>, <code>π</code>,
+      <code>² ³</code>, full-width brackets, invisible zero-width spaces. They are read as their
+      plain equivalents, and pasting into a field replaces them with plain text. Any other unusual
+      character is an error that names it (e.g. <code>unexpected character '⊕' (U+2295)</code>).</li>
   <li>Functions <code>sqrt abs sign min max hypot round floor ceil exp ln log10</code>.</li>
   <li><strong>Trigonometry uses degrees:</strong> <code>sin cos tan</code> take degrees;
       <code>asin acos atan atan2(y, x)</code> return degrees.</li>

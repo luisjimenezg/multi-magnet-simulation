@@ -1335,6 +1335,24 @@
     };
     const EXPR_CONSTS = { pi: Math.PI };
 
+    // Typographic lookalikes that text copied from Word, PDFs, web pages or chat brings along,
+    // mapped to what they mean in a formula. The tokenizer accepts them (so files and the JSON
+    // editor work too), and parseRawInput / pasting store the plain-ASCII form.
+    const EXPR_LOOKALIKES = {
+      '\u2212': '-', '\u2013': '-', '\u2014': '-', '\u2012': '-', '\u2010': '-', '\u2011': '-',
+      '\uFE63': '-', '\uFF0D': '-',                                        // minus, dashes, hyphens
+      '\uFF0B': '+', '\uFE62': '+',
+      '\u00D7': '*', '\u22C5': '*', '\u00B7': '*', '\u2219': '*', '\u2715': '*', '\u2217': '*', '\uFF0A': '*',
+      '\u00F7': '/', '\u2215': '/', '\u2044': '/', '\uFF0F': '/',
+      '\uFF3E': '^', '\u02C6': '^',
+      '\uFF08': '(', '\uFF09': ')', '\uFF0C': ',',
+      '\u03C0': 'pi', '\u00B2': '^2', '\u00B3': '^3',
+      '\u00B0': ' ',                                    // 30° — angles are in degrees anyway
+      '\u200B': '', '\u200C': '', '\u200D': '', '\u2060': '', '\uFEFF': '', '\u00AD': ''   // invisible
+    };
+    const LOOKALIKE_RE = new RegExp(`[${Object.keys(EXPR_LOOKALIKES).join('')}]`, 'g');
+    const normalizeExprText = text => String(text).replace(LOOKALIKE_RE, c => EXPR_LOOKALIKES[c]);
+
     function tokenizeExpr(src) {
       // -> [{ t: 'num'|'id'|'op', v, s, e }]  (s/e = source offsets, used for rewriting)
       const toks = [];
@@ -1352,7 +1370,12 @@
         }
         if (rest.startsWith('**')) { toks.push({ t: 'op', v: '^', s: i, e: i + 2 }); i += 2; continue; }
         if ('+-*/^(),'.includes(c)) { toks.push({ t: 'op', v: c, s: i, e: i + 1 }); i++; continue; }
-        throw new Error(`unexpected character '${c}'`);
+        if (Object.hasOwn(EXPR_LOOKALIKES, c)) {    // its ASCII meaning, spanning the one source char
+          tokenizeExpr(EXPR_LOOKALIKES[c]).forEach(t => toks.push({ ...t, s: i, e: i + 1 }));
+          i++; continue;
+        }
+        const code = 'U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+        throw new Error(/[\x21-\x7e]/.test(c) ? `unexpected character '${c}'` : `unexpected character '${c}' (${code})`);
       }
       return toks;
     }
@@ -1461,7 +1484,7 @@
     // configs without expressions look exactly as before); anything else as an expression.
     const PLAIN_NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
     function parseRawInput(text) {
-      const t = String(text).trim();
+      const t = normalizeExprText(text).trim();     // so a pasted "−5" is the number -5
       return PLAIN_NUMBER.test(t) ? parseFloat(t) : t;
     }
 
@@ -2387,7 +2410,8 @@
         <p>Any numeric field accepts a number <em>or</em> an expression, e.g.
           <code>outer_d/2 + 1</code>. Expression fields turn <span style="color:#6af">blue</span>
           (hover to see the value) and <span style="color:#f88">red</span> on an error.</p>
-        <p>Operators <code>+ - * / ^ ( )</code>, constant <code>pi</code>.<br>
+        <p>Operators <code>+ - * / ^ ( )</code>, constant <code>pi</code>. Pasted typographic signs
+          (<code>−</code> <code>–</code> <code>×</code> <code>·</code> <code>÷</code> <code>π</code> <code>²</code>…) are read as their plain equivalents.<br>
           Functions <code>sqrt abs sign min max hypot round floor ceil exp ln log10</code>.</p>
         <p><strong>Trig uses degrees:</strong> <code>sin cos tan</code> take degrees;
           <code>asin acos atan atan2(y, x)</code> return degrees.</p>
@@ -2804,6 +2828,23 @@
       const sidebar = document.getElementById('sidebar');
 
       if (!sidebarInputBound) {
+        // Pasting into a numeric field or an output formula: replace typographic minus signs,
+        // × ÷ π ² etc. with plain ASCII, so the field shows what will be saved. insertText keeps
+        // the browser's undo and fires the usual input event.
+        sidebar.addEventListener('paste', e => {
+          const t = e.target, path = t.dataset?.path || '';
+          if (!(t.classList?.contains('expr-input') || /^outputs\.\d+\.expr$/.test(path))) return;
+          const text = e.clipboardData?.getData('text/plain');
+          if (!text) return;
+          const clean = normalizeExprText(text).replace(/[\r\n]+/g, ' ');
+          if (clean === text) return;
+          e.preventDefault();
+          if (!document.execCommand('insertText', false, clean)) {
+            const a = t.selectionStart, b = t.selectionEnd;
+            t.setRangeText(clean, a, b, 'end');
+            t.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        });
         sidebar.addEventListener('input', e => {
           const t = e.target, path = t.dataset.path;
           if (!path) return;
