@@ -955,6 +955,54 @@
     .zoom-head, #zoom-traces { border-bottom-color: var(--app-border); }
     .zoom-head { background: var(--app-bg); }
 
+    /* Main tabs and the Study tab (which covers the 3D view and the plots, so they keep their size). */
+    #main { position: relative; overflow: clip; }     /* clip: can't be scrolled, not even by focus */
+    #main-tabs { display: flex; gap: 0.2rem; height: 2rem; flex-shrink: 0; padding: 0 0.6rem; background: var(--app-bg); border-bottom: 1px solid var(--app-border); }
+    #main-tabs button {
+      width: auto; margin: 0; padding: 0 0.7rem; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+      color: var(--app-muted); font-size: 0.8rem; font-weight: 600;
+    }
+    #main-tabs button:hover { color: var(--app-text); }
+    #main-tabs button[aria-selected="true"] { color: var(--app-text); border-bottom-color: var(--app-accent); }
+    #study { position: absolute; inset: 2rem 0 0 0; margin: 0; z-index: 20; overflow: auto; padding: 0.9rem 1.1rem 2rem; background: var(--app-bg); font-size: 0.8rem; }
+    #study[hidden] { display: none; }
+    #study p { margin: 0 0 0.5rem; font-size: 0.8rem; }
+    #study .muted { color: var(--app-muted); }
+    #study h3 { margin: 0 0 0.45rem; font-size: 0.85rem; display: flex; align-items: center; }
+    #study-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: 0.8rem; align-items: start; }
+    .study-card { background: var(--app-surface); border: 1px solid var(--app-border); border-radius: var(--radius); padding: 0.7rem 0.8rem; margin: 0; min-width: 0; }
+    #study input:not([type=checkbox]), #study select { margin: 0; height: auto; padding: 0.25rem 0.4rem; font-size: 0.78rem; border-radius: var(--radius-sm); min-width: 0; }
+    #study select { padding-right: 1.6rem; background-position: center right 0.4rem; background-size: 0.8rem auto; text-overflow: ellipsis; }
+    #study input.is-error, #study select.is-error { border-color: var(--app-danger); }
+    #study button { width: auto; margin: 0; padding: 0.25rem 0.7rem; font-size: 0.78rem; border-radius: var(--radius-sm); }
+    #study .study-table td button { padding: 0 0.5rem; }
+    #study .btn-x { padding: 0.15rem 0.4rem; background: none; border: 0; color: var(--app-muted); }
+    #study .btn-x:hover { color: var(--app-danger); }
+    #study .help-btn { width: 1.15rem; padding: 0; border-radius: 50%; }
+    .study-row { display: grid; gap: 0.35rem; align-items: center; margin-bottom: 0.35rem; }
+    .study-row.vary { grid-template-columns: minmax(6rem, 1fr) minmax(0, 1.6fr) auto; }
+    .study-row.measure { grid-template-columns: minmax(4rem, 1fr) minmax(0, 2.2fr) 5.4rem 4rem auto; }
+    .study-row.head { color: var(--app-muted); font-size: 0.7rem; margin-bottom: 0.15rem; }
+    .study-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.4rem; }
+    .study-line select, .study-line input:not([type=checkbox]) { width: auto; max-width: 14rem; }
+    #study .study-line input.count { width: 3.5rem; }
+    .study-problem { color: var(--app-danger); font-size: 0.74rem; margin: -0.15rem 0 0.4rem; }
+    .study-problem:empty { display: none; }
+    #study-run { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; margin: 0.9rem 0; }
+    #study-run progress { width: 12rem; margin: 0; }
+    #study-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 0.8rem; align-items: start; }
+    #study-results:empty { display: none; }
+    .study-table { max-height: 60vh; overflow: auto; border: 1px solid var(--app-border); border-radius: var(--radius-sm); }
+    .study-table table { margin: 0; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+    .study-table :is(th, td) { padding: 0.25rem 0.55rem; text-align: right; white-space: nowrap; background: var(--app-surface); border-color: var(--app-border); }
+    .study-table th { position: sticky; top: 0; z-index: 1; background: var(--app-surface-2); }
+    #study .study-table th button { padding: 0; background: none; border: 0; color: var(--app-text); font-weight: 600; }
+    .study-table tr.loaded td { background: var(--app-surface-2); }
+    .study-table td.err { color: var(--app-muted); text-align: left; white-space: normal; }
+    .study-table td.over { color: var(--app-danger); }
+    .study-table td.ok { color: var(--app-ok); }
+    #study-plot { height: 24rem; }
+
     /* Dialogs. */
     #help-dialog > article, #about-dialog > article, #saveas-dialog > article {
       background: var(--app-surface); border: 1px solid var(--app-border); box-shadow: var(--app-shadow);
@@ -979,6 +1027,13 @@
     <!-- MAIN                                                           -->
     <!-- ============================================================ -->
     <div id="main">
+
+      <div id="main-tabs" role="tablist">
+        <button type="button" role="tab" id="tab-design" aria-selected="true">3D view and plots</button>
+        <button type="button" role="tab" id="tab-study" aria-selected="false" aria-controls="study" title="Compare many variants of the design">Study</button>
+      </div>
+      <!-- Study tab: filled by renderStudy() -->
+      <section id="study" role="tabpanel" aria-labelledby="tab-study" hidden></section>
 
       <!-- 3D Viewport -->
       <div id="viewport">
@@ -1199,6 +1254,7 @@
       document.body.classList.toggle('unsaved', hasUnsavedChanges());
       updateFileUI();
       refreshJsonEditor();
+      studyDesignChanged();
       if (savedSnapshot === null) return;          // still starting up
       clearTimeout(draftTimer);
       draftTimer = setTimeout(saveDraft, 400);
@@ -2334,6 +2390,7 @@
             o.dofs = o.dofs.filter(j => j !== k).map(j => (j > k ? j - 1 : j));
             o.expr = renumberDofRefs(o.expr, k);
           });
+          if (config.study) config.study = core.studyWithoutDof(config.study, k);
           pendingSliderSteps = steps;
           renderSidebar();
           notifyConfigChange();
@@ -2381,7 +2438,7 @@
           const si = +btn.dataset.removeSensor;
           config.sensors.splice(si, 1);
           // Sensors are renumbered, so keep output formulas pointing at the same sensors.
-          config.outputs.forEach(o => { o.expr = renumberSensorRefs(o.expr, si); });
+          [...config.outputs, ...(config.study?.measures || [])].forEach(o => { o.expr = renumberSensorRefs(o.expr, si); });
           renderSidebar();
           notifyConfigChange();
         });
@@ -3631,8 +3688,9 @@
     async function downloadCSV(dofIndex, sweep, askWhere = false) {
       // askWhere (the Export CSV button): the system Save dialog where available. URL-driven
       // exports (automate_export.py) always download directly.
-      const name = `dof${dofLabel(dofIndex)}_sweep.csv`;
-      const text = buildCSV(sweep);
+      return saveCSVFile(buildCSV(sweep), `dof${dofLabel(dofIndex)}_sweep.csv`, askWhere);
+    }
+    async function saveCSVFile(text, name, askWhere) {
       if (askWhere && hasFsApi()) {
         try {
           const handle = await window.showSaveFilePicker({ suggestedName: name, types: CSV_TYPES });
@@ -3925,6 +3983,393 @@
       if (e.key === 'Escape' && zoomedDof !== null && !document.querySelector('dialog[open]')) { e.preventDefault(); closePlotZoom(); }
     });
 
+    // ================================================================
+    // SECTION: UI — Study tab
+    //   A study repeats one sweep for many parameter values and reduces each sweep to a few numbers
+    //   (measurements). Its setup is config.study (absent until the user adds something, so other
+    //   designs are saved exactly as before); core.runStudy does the work on a copy of the design.
+    // ================================================================
+
+    let studyRun = null;       // { done, total, cancel } while a study runs
+    let studyResult = null;    // core.runStudy()'s result + { signature, steps, dof }
+    let studyMessage = '';     // why the last run failed
+    let studySort = null;      // { kind: 'param'|'measure', i, reverse }; null = the order they ran in
+    let studyOnlyPass = false;
+    let studyView = { m: 0, x: 0, by: -1, heat: false };
+    const STUDY_TABLE_ROWS = 300;     // the table shows this many; the CSV has every variant
+
+    // Ready-made measurements. s = a signal of this design, d = the swept DOF's name.
+    const STUDY_PRESETS = [
+      { label: 'Largest error against the position', name: 'error',  goal: 'min', limit: '', expr: (s, d) => `maxabs(${s} - ${d})` },
+      { label: 'Error left after a cubic calibration', name: 'fit_error', goal: 'min', limit: '', expr: (s, d) => `fiterror(${s}, ${d}, 3)` },
+      { label: 'Range of a signal',                   name: 'range',  goal: 'max', limit: '', expr: s => `span(${s})` },
+      { label: 'Always rising or falling (1 = yes)',  name: 'monotonic', goal: 'max', limit: 1, expr: s => `monotonic(${s})` },
+      { label: 'Weakest slope',                       name: 'slope',  goal: 'max', limit: '', expr: s => `minslope(${s})` },
+      { label: 'Largest value',                       name: 'peak',   goal: 'max', limit: '', expr: s => `max(${s})` }
+    ];
+
+    const studyEl = () => document.getElementById('study');
+    const studyOf = () => config.study || core.defaultStudy();
+    const studyCheck = () => core.checkStudy({ ...config, study: studyOf() }, currentSteps());
+
+    function editStudy(change) {
+      if (!config.study) config.study = core.defaultStudy();
+      change(config.study);
+      draftChanged();
+    }
+
+    function showStudy(on) {
+      studyEl().hidden = !on;
+      document.getElementById('tab-study').setAttribute('aria-selected', on);
+      document.getElementById('tab-design').setAttribute('aria-selected', !on);
+      ['viewport', 'resize-handle', 'plots'].forEach(id => { document.getElementById(id).inert = on; });   // covered: not reachable with Tab
+      if (on) renderStudy();
+    }
+
+    function studyDesignChanged() {
+      // The design, a slider or the study itself changed (from draftChanged, also during startup).
+      if (studyEl().hidden) return;
+      if (studyEl().contains(document.activeElement)) updateStudyCheck();     // keep the field being typed in
+      else renderStudySetup();
+      renderStudyResults();
+    }
+
+    function renderStudy() {
+      studyEl().innerHTML = '<div id="study-setup"></div><div id="study-run"></div><div id="study-results"></div>';
+      renderStudySetup();
+      renderStudyResults();
+    }
+
+    function studyDofName(k) { const d = config.dofs[k]; return `DOF ${dofLabel(k)}${d.name ? ` · ${d.name}` : ''}`; }
+
+    function renderStudySetup() {
+      const st = studyOf(), opt = (v, text, on) => `<option value="${escAttr(v)}" ${on ? 'selected' : ''}>${escHtml(text)}</option>`;
+      const vary = st.vary.map((v, i) => `
+        <div class="study-row vary">
+          <select data-study="vary.${i}.param" aria-label="Parameter">
+            ${config.params.some(p => p.name === v.param) ? '' : opt(v.param, v.param || 'choose…', true)}
+            ${config.params.map(p => opt(p.name, p.name, p.name === v.param)).join('')}
+          </select>
+          <input type="text" data-study="vary.${i}.values" value="${escAttr(v.values)}" autocomplete="off" spellcheck="false" aria-label="Values" placeholder="6, 8, 10  or  8:12:0.5">
+          <button type="button" class="btn-x" data-study-remove="vary.${i}" title="Stop varying this parameter" aria-label="Remove">✕</button>
+        </div><div class="study-problem" data-problem="vary.${i}"></div>`).join('');
+      const measures = st.measures.map((m, i) => `
+        <div class="study-row measure">
+          <input type="text" data-study="measures.${i}.name" value="${escAttr(m.name)}" autocomplete="off" aria-label="Name">
+          <input type="text" data-study="measures.${i}.expr" value="${escAttr(m.expr)}" autocomplete="off" spellcheck="false" aria-label="Formula">
+          <select data-study="measures.${i}.goal" aria-label="Which is better">${opt('min', 'lower', m.goal === 'min')}${opt('max', 'higher', m.goal === 'max')}</select>
+          <input type="text" data-study="measures.${i}.limit" value="${escAttr(m.limit)}" autocomplete="off" aria-label="Limit" placeholder="none">
+          <button type="button" class="btn-x" data-study-remove="measures.${i}" title="Remove this measurement" aria-label="Remove">✕</button>
+        </div><div class="study-problem" data-problem="measures.${i}"></div>`).join('');
+      document.getElementById('study-setup').innerHTML = `
+        <div class="study-card">
+          <h3>Vary<button type="button" class="help-btn" data-help="study" title="Help: studies" aria-label="Help: studies">?</button></h3>
+          ${config.params.length
+            ? `${vary || '<p class="muted">Choose the parameters to change. Every combination of their values is simulated.</p>'}
+               <button type="button" class="outline" data-study-add="vary">+ Vary a parameter</button>`
+            : '<p class="muted">A study changes parameters, and this design has none yet. Add one under <strong>Parameters</strong> in the side panel, and use its name in a magnet, sensor or fixture field.</p>'}
+        </div>
+        <div class="study-card">
+          <h3>Sweep</h3>
+          <div class="study-line"><label for="study-dof" style="margin:0">Each variant sweeps</label>
+            <select id="study-dof" data-study="dof">${config.dofs.map((_, k) => opt(k, studyDofName(k), k === st.dof)).join('')}</select></div>
+          <div class="study-problem" data-problem="dof"></div>
+          ${config.dofs.length < 2 ? '' : `<div class="study-line"><label for="study-across" style="margin:0">and keeps the worst result across</label>
+            <select id="study-across" data-study="across">${opt('', '(nothing else)', !st.across)}${config.dofs.map((_, k) => k === st.dof ? '' : opt(k, studyDofName(k), st.across?.dof === k)).join('')}</select>
+            ${st.across ? `<input type="text" class="count" data-study="across.positions" value="${escAttr(st.across.positions)}" aria-label="Number of positions"> positions` : ''}</div>
+          <div class="study-problem" data-problem="across"></div>`}
+          <p class="muted" id="study-held" style="margin:0"></p>
+        </div>
+        <div class="study-card" style="grid-column: 1 / -1">
+          <h3>Measure</h3>
+          ${measures ? `<div class="study-row measure head"><span>Name</span><span>Formula: one number per sweep</span><span>Better</span><span>Limit</span><span style="width:1.4rem"></span></div>${measures}`
+                     : '<p class="muted">Each measurement turns a whole sweep into one number to compare, such as the largest error of an output.</p>'}
+          <div class="study-line"><select id="study-preset" aria-label="Add a measurement"><option value="">+ Add a measurement…</option>
+            ${STUDY_PRESETS.map((p, i) => opt(i, p.label)).join('')}</select></div>
+        </div>`;
+      updateStudyCheck();
+    }
+
+    function heldText(steps, dof, across) {
+      return state.dofs.map((d, k) => (k === dof || k === across ? null
+        : d.type === 'parameter' ? `${dofLabel(k)}: ${d.param} = ${dofValueAt(d, steps[k]).toFixed(2)}`
+        : `${dofLabel(k)} = ${dofValueAt(d, steps[k]).toFixed(2)}${dofUnit(d)}`)).filter(Boolean).join(', ');
+    }
+
+    function updateStudyCheck() {
+      // Error messages, held DOFs, variant count and the Run button, without redrawing the form.
+      const st = studyOf(), check = studyCheck();
+      const show = {};
+      check.errors.forEach((msg, path) => {
+        const [list, i] = path.split('.');
+        const key = i === undefined ? list : `${list}.${i}`;
+        show[key] = show[key] || msg;
+      });
+      studyEl().querySelectorAll('[data-problem]').forEach(el => { el.textContent = show[el.dataset.problem] || ''; });
+      studyEl().querySelectorAll('[data-study]').forEach(el => el.classList.toggle('is-error', check.errors.has(el.dataset.study)));
+      const held = heldText(currentSteps(), st.dof, st.across?.dof);
+      document.getElementById('study-held').textContent = held ? `Held at the sliders: ${held}` : '';
+      updateStudyRun(check);
+    }
+
+    function updateStudyRun(check = studyCheck()) {
+      const box = document.getElementById('study-run');
+      if (!box) return;
+      if (studyRun) {
+        const loading = engine.kind === 'browser' && engine.state === 'loading';
+        box.innerHTML = `<button type="button" class="outline" data-study-cancel>Cancel</button>
+          <progress value="${studyRun.done}" max="${studyRun.total}"></progress>
+          <span class="muted">${loading ? 'Loading the calculation engine (first time takes a few seconds)…' : `${studyRun.done} of ${studyRun.total} sweeps`}</span>`;
+        return;
+      }
+      const n = check.variants, varied = studyOf().vary.length;
+      const why = check.errors.get('design') || check.errors.get('vary') || (check.errors.size ? 'Complete the setup above to run' : '');
+      const count = `${varied ? `${n} variant${n === 1 ? '' : 's'}` : 'The current design only'}${check.positions > 1 ? ` × ${check.positions} positions` : ''}`;
+      box.innerHTML = `<button type="button" data-study-run ${check.errors.size ? 'disabled' : ''}>Run study</button>
+        <span class="muted">${escHtml(why || count)}</span>${studyMessage ? `<span class="study-problem" style="margin:0">${escHtml(studyMessage)}</span>` : ''}`;
+    }
+
+    function studySignature(cfg, steps, names) {
+      // Everything the results depend on. The varied parameters' own values don't count, so
+      // putting a variant into the design leaves the results valid.
+      const st = cfg.study;
+      return JSON.stringify([{ ...cfg, params: cfg.params.map(p => (names.includes(p.name) ? p.name : p)) },
+                             steps.map((v, k) => (k === st.dof || k === st.across?.dof ? null : v))]);
+    }
+
+    async function runStudyNow() {
+      const cfg = structuredClone(config), steps = currentSteps();
+      const run = studyRun = { done: 0, total: studyCheck().sweeps, cancel: false };
+      studyMessage = '';
+      updateStudyRun();
+      try {
+        const res = await core.runStudy(cfg, steps, fieldRequest, {
+          onProgress: (done, total) => { run.done = done; run.total = total; updateStudyRun(); },
+          cancelled: () => run.cancel
+        });
+        const before = studyResult;
+        studyResult = { ...res, steps, dof: cfg.study.dof, signature: studySignature(cfg, steps, res.params) };
+        if (!before || JSON.stringify([before.params, before.measures.map(m => m.name)]) !== JSON.stringify([res.params, res.measures.map(m => m.name)])) {
+          studySort = null; studyOnlyPass = false;
+          studyView = { m: 0, x: 0, by: res.params.length > 1 ? 1 : -1, heat: false };
+        }
+      } catch (e) {
+        console.error(e);
+        studyMessage = e.fromBackend || engine.state === 'ready' ? `Study stopped: ${e.message}` : engineUnavailableMessage();
+      }
+      studyRun = null;
+      if (!studyEl().hidden) { updateStudyRun(); renderStudyResults(); }
+    }
+
+    const studyNum = v => (v === null || !Number.isFinite(v) ? '—' : String(+v.toPrecision(5)));
+    const studyMisses = (m, v) => m.limitValue !== null && (v === null || (m.goal === 'max' ? v < m.limitValue : v > m.limitValue));
+
+    function studyRows() {
+      // The variants in display order (without the design's own row): [{ row, n }].
+      let list = studyResult.rows.map((row, n) => ({ row, n })).slice(1);
+      if (studyOnlyPass) list = list.filter(({ row }) => row.pass);
+      if (studySort) {
+        const { kind, i, reverse } = studySort;
+        const val = r => (kind === 'param' ? r.params[studyResult.params[i]] : r.values[i]) ?? NaN;
+        const sign = (kind === 'measure' && studyResult.measures[i].goal === 'max' ? -1 : 1) * (reverse ? -1 : 1);
+        list.sort((a, b) => {                                 // best first; errors always last
+          const x = val(a.row), y = val(b.row);
+          if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) - Number.isNaN(y);
+          return sign * (x - y);
+        });
+      }
+      return list;
+    }
+
+    function renderStudyResults() {
+      const box = document.getElementById('study-results');
+      if (!box) return;
+      const res = studyResult;
+      if (!res || res.params.some(n => !config.params.some(p => p.name === n))) {     // none, or another design's
+        if (box.firstChild) { const p = document.getElementById('study-plot'); if (p) Plotly.purge(p); box.innerHTML = ''; }
+        return;
+      }
+      const outdated = !config.study || studySignature(config, currentSteps(), res.params) !== res.signature;
+      const limited = res.measures.some(m => m.limitValue !== null), variants = res.rows.length - 1;
+      const list = studyRows(), shown = list.slice(0, STUDY_TABLE_ROWS);
+      const own = Object.fromEntries(config.params.map(p => [p.name, p.value]));
+      const arrow = (kind, i) => (studySort && studySort.kind === kind && studySort.i === i ? (studySort.reverse ? ' ▴' : ' ▾') : '');
+      const line = ({ row, n }) => {
+        const loaded = res.params.every(p => own[p] === row.set[p]);
+        const first = [...new Set(row.errors.filter(Boolean))];
+        const cells = row.values.every(v => v === null)
+          ? `<td class="err" colspan="${res.measures.length}">${escHtml(first.join('; '))}</td>`
+          : row.values.map((v, k) => `<td class="${studyMisses(res.measures[k], v) ? 'over' : ''}" title="${escAttr(row.errors[k] || '')}">${studyNum(v)}</td>`).join('');
+        return `<tr class="${loaded ? 'loaded' : ''}"><td>${row.current ? 'start' : n}</td>
+          ${res.params.length ? `<td>${loaded ? '<span class="muted">in use</span>' : `<button type="button" class="outline" data-study-use="${n}" title="Put these values into the design">Use</button>`}</td>` : ''}
+          ${res.params.map(p => `<td>${studyNum(row.params[p] ?? null)}</td>`).join('')}${cells}
+          ${limited ? `<td class="${row.pass ? 'ok' : 'over'}">${row.pass ? '✓ pass' : '✗ fail'}</td>` : ''}</tr>`;
+      };
+      const passing = res.rows.slice(1).filter(r => r.pass).length;
+      const head = !variants ? 'Current design' : `${variants} variant${variants === 1 ? '' : 's'}${limited ? `, ${passing} pass` : ''}`;
+      const notes = [outdated ? 'Outdated: the design or the study changed since this run.' : '', res.complete ? '' : 'Cancelled: only the finished variants are listed.',
+                     list.length > shown.length ? `Showing ${shown.length} of ${list.length}; the CSV has all.` : ''].filter(Boolean).join(' ');
+      const old = box.querySelector('.study-table'), scroll = old ? old.scrollTop : 0;
+      const card = `
+        <h3>${head}</h3>
+        <div class="study-line">
+          <button type="button" class="outline" data-study-export>Export CSV</button>
+          ${limited && variants ? `<label style="margin:0"><input type="checkbox" id="study-only-pass" ${studyOnlyPass ? 'checked' : ''}> only passing</label>` : ''}
+          <span class="muted">${notes}</span>
+        </div>
+        <div class="study-table"><table>
+          <thead><tr><th>#</th>${res.params.length ? '<th></th>' : ''}
+            ${res.params.map((p, i) => `<th><button type="button" data-study-sort="param.${i}" title="Sort">${escHtml(p)}${arrow('param', i)}</button></th>`).join('')}
+            ${res.measures.map((m, i) => `<th title="${escAttr(m.expr)}"><button type="button" data-study-sort="measure.${i}" title="Sort, best first: ${escAttr(m.expr)}">${escHtml(m.name || `m${i}`)}${m.limitValue === null ? '' : ` ${m.goal === 'max' ? '≥' : '≤'} ${studyNum(m.limitValue)}`}${arrow('measure', i)}</button></th>`).join('')}
+            ${limited ? '<th>Limits</th>' : ''}</tr></thead>
+          <tbody>${line({ row: res.rows[0], n: 0 })}${shown.map(line).join('')}</tbody></table></div>`;
+      if (!box.firstChild) box.innerHTML = '<div class="study-card" id="study-table-card"></div><div class="study-card" id="study-plot-card"><div class="study-line" id="study-plot-controls"></div><div id="study-plot"></div></div>';
+      document.getElementById('study-table-card').innerHTML = card;
+      box.querySelector('.study-table').scrollTop = scroll;
+      document.getElementById('study-plot-card').hidden = !(res.params.length && variants);
+      renderStudyPlot();
+    }
+
+    function renderStudyPlot() {
+      const el = document.getElementById('study-plot'), res = studyResult;
+      if (!el || !res || studyEl().hidden || el.parentNode.hidden) return;
+      const view = studyView, P = res.params, m = res.measures[view.m];
+      const opts = (names, sel) => names.map((n, i) => (n === null ? '' : `<option value="${i}" ${i === sel ? 'selected' : ''}>${escHtml(n)}</option>`)).join('');
+      document.getElementById('study-plot-controls').innerHTML = `
+        <select data-study-view="m" aria-label="Measurement">${opts(res.measures.map((q, i) => q.name || `m${i}`), view.m)}</select> against
+        <select data-study-view="x" aria-label="Horizontal axis">${opts(P, view.x)}</select>
+        ${P.length < 2 ? '' : `split by <select data-study-view="by" aria-label="Split by"><option value="-1">nothing</option>${opts(P.map((p, i) => (i === view.x ? null : p)), view.by)}</select>
+        ${view.by < 0 ? '' : `as <select data-study-view="heat" aria-label="Chart type"><option value="0">lines</option><option value="1" ${view.heat ? 'selected' : ''}>heatmap</option></select>`}`}`;
+
+      // One value per (x, split) point: the best over any parameter not on the chart.
+      const px = P[view.x], pb = view.by < 0 ? null : P[view.by], groups = new Map();
+      res.rows.slice(1).forEach(r => {
+        const v = r.values[view.m], x = r.params[px], b = pb === null ? 0 : r.params[pb];
+        if (!Number.isFinite(x) || !Number.isFinite(b)) return;
+        if (!groups.has(b)) groups.set(b, new Map());
+        const g = groups.get(b), was = g.get(x) ?? null;
+        g.set(x, v === null ? was : was === null ? v : m.goal === 'max' ? Math.max(was, v) : Math.min(was, v));
+      });
+      const up = (a, b) => a - b, bs = [...groups.keys()].sort(up);
+      const xs = [...new Set(bs.flatMap(b => [...groups.get(b).keys()]))].sort(up);
+      const c = themeColors(), dark = document.documentElement.dataset.theme !== 'light';
+      // The split values are ordered numbers, so they share one hue, stepped in lightness.
+      const [lo, hi] = dark ? [[59, 110, 201], [214, 228, 255]] : [[116, 160, 240], [23, 48, 112]];
+      const shade = t => `rgb(${lo.map((v, i) => Math.round(v + t * (hi[i] - v))).join(',')})`;
+      const name = m.name || `m${view.m}`, start = res.rows[0], traces = [];
+      const heat = view.heat && pb !== null;
+      if (heat) {
+        traces.push({ type: 'heatmap', x: xs, y: bs, z: bs.map(b => xs.map(x => groups.get(b).get(x) ?? null)), xgap: 2, ygap: 2,
+          colorscale: [[0, shade(0)], [1, shade(1)]], colorbar: { title: { text: name }, thickness: 12, outlinewidth: 0 },
+          hovertemplate: `${px} = %{x}<br>${pb} = %{y}<br>${name} = %{z:.5g}<extra></extra>` });
+      } else bs.forEach((b, i) => {
+        const pts = xs.filter(x => groups.get(b).has(x));
+        traces.push({ mode: 'lines+markers', x: pts, y: pts.map(x => groups.get(b).get(x)), name: pb === null ? 'variants' : studyNum(b),
+          line: { color: shade(bs.length < 2 ? (dark ? 0.4 : 0.3) : i / (bs.length - 1)), width: 2 }, marker: { size: 8 }, hovertemplate: '%{y:.5g}' });
+      });
+      if (start.values[view.m] !== null) traces.push({ mode: 'markers', name: 'start', x: [start.params[px]], y: [heat ? start.params[pb] : start.values[view.m]],
+        marker: { symbol: 'diamond', size: 12, color: `#${c.guide.toString(16).padStart(6, '0')}`, line: { color: c.paper, width: 2 } },
+        hovertemplate: heat ? `start: ${studyNum(start.values[view.m])}<extra></extra>` : '%{y:.5g}' });
+      const axis = { color: c.axis, gridcolor: c.grid, zeroline: false, linecolor: c.zero, tickfont: { size: 11 } };
+      const others = P.filter((_, i) => i !== view.x && i !== view.by);
+      const layout = {
+        title: { text: others.length ? `Best over ${others.join(', ')}` : '', font: { size: 12, color: c.title } },
+        xaxis: { ...axis, title: px }, yaxis: { ...axis, title: heat ? pb : name },
+        margin: { t: others.length ? 36 : 14, l: 60, r: 14, b: 44 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+        font: { color: c.font, size: 11 }, hoverlabel: { bgcolor: c.hoverBg, bordercolor: c.hoverBorder, font: { color: c.title } },
+        showlegend: !heat, legend: { title: { text: pb === null ? '' : pb, font: { size: 11 } }, font: { size: 11 }, bgcolor: 'rgba(0,0,0,0)' }, hovermode: heat ? 'closest' : 'x unified'
+      };
+      if (!heat && m.limitValue !== null) {
+        layout.shapes = [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: m.limitValue, y1: m.limitValue, line: { color: c.axis, width: 1.5, dash: 'dash' } }];
+        layout.annotations = [{ xref: 'paper', x: 0, y: m.limitValue, text: `limit ${studyNum(m.limitValue)}`, showarrow: false, xanchor: 'left', yanchor: 'bottom', font: { color: c.font, size: 11 } }];
+      }
+      Plotly.react(el, traces, layout, { responsive: true, displayModeBar: false });
+    }
+
+    function suggestStudyValues(name) {
+      // Five values around the parameter's present one, as a starting point.
+      const v = state.params[name];
+      if (!Number.isFinite(v)) return '';
+      if (v === 0) return '-1:1:0.5';
+      const f = x => String(+x.toPrecision(4)), a = Math.abs(v);
+      return `${f(v - 0.2 * a)}:${f(v + 0.2 * a)}:${f(0.1 * a)}`;
+    }
+
+    {
+      const box = studyEl();
+      document.getElementById('tab-study').addEventListener('click', () => showStudy(true));
+      document.getElementById('tab-design').addEventListener('click', () => showStudy(false));
+
+      box.addEventListener('input', e => {
+        const t = e.target, path = t.dataset.study;
+        if (!path || t.tagName === 'SELECT') return;
+        const numeric = path.endsWith('.limit') || path.endsWith('.positions');
+        editStudy(st => setAtPath(st, path, numeric && t.value.trim() ? parseRawInput(t.value) : t.value));
+      });
+      box.addEventListener('change', e => {
+        const t = e.target;
+        if (t.id === 'study-only-pass') { studyOnlyPass = t.checked; renderStudyResults(); return; }
+        if (t.dataset.studyView) {
+          const k = t.dataset.studyView;
+          studyView[k] = k === 'heat' ? t.value === '1' : +t.value;
+          if (studyView.by === studyView.x) studyView.by = -1;
+          renderStudyPlot();
+          return;
+        }
+        if (t.id === 'study-preset') {
+          if (t.value === '') return;
+          const p = STUDY_PRESETS[+t.value], outs = core.usableOutputNames(config).names.filter(Boolean);
+          const signal = outs[outs.length - 1] || core.usableSensorNames(config).names.find(Boolean) || 'S0';
+          editStudy(st => {
+            const taken = new Set(st.measures.map(m => m.name));
+            let name = p.name;
+            for (let k = 2; taken.has(name); k++) name = `${p.name}${k}`;
+            st.measures.push({ ...core.defaultMeasure(name, p.expr(signal, `dof${dofLabel(st.dof)}`)), goal: p.goal, limit: p.limit });
+          });
+        } else if (t.tagName === 'SELECT' && t.dataset.study) {
+          const path = t.dataset.study;
+          editStudy(st => {
+            if (path === 'dof') { st.dof = +t.value; if (st.across?.dof === st.dof) st.across = null; }
+            else if (path === 'across') st.across = t.value === '' ? null : { dof: +t.value, positions: st.across?.positions ?? 5 };
+            else setAtPath(st, path, t.value);
+            if (/^vary\.\d+\.param$/.test(path)) st.vary[+path.split('.')[1]].values = suggestStudyValues(t.value);
+          });
+        } else return;
+        renderStudySetup();
+      });
+      box.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        const d = b.dataset;
+        if ('studyRun' in d) runStudyNow();
+        else if ('studyCancel' in d) { if (studyRun) studyRun.cancel = true; }
+        else if ('studyExport' in d) saveCSVFile(core.studyCSV(studyResult), 'study.csv', true);
+        else if (d.studySort) {
+          const [kind, i] = d.studySort.split('.');
+          const same = studySort && studySort.kind === kind && studySort.i === +i;
+          studySort = same && studySort.reverse ? null : { kind, i: +i, reverse: !!same };
+          renderStudyResults();
+        } else if (d.studyUse) {
+          const { set } = studyResult.rows[+d.studyUse];
+          config.params.forEach(p => { if (Object.hasOwn(set, p.name)) p.value = set[p.name]; });
+          renderSidebar();
+          notifyConfigChange();
+          renderStudySetup();
+        } else if (d.studyAdd) {
+          editStudy(st => {
+            const taken = new Set([...st.vary.map(v => v.param), ...config.dofs.filter(x => x.type === 'parameter').map(x => x.param)]);
+            const p = config.params.find(q => !taken.has(q.name));
+            st.vary.push({ param: p ? p.name : '', values: p ? suggestStudyValues(p.name) : '' });
+          });
+          renderStudySetup();
+        } else if (d.studyRemove) {
+          const [list, i] = d.studyRemove.split('.');
+          editStudy(st => st[list].splice(+i, 1));
+          renderStudySetup();
+        }
+      });
+    }
+
     // ---- Theme: auto (follows the system) / light / dark ----
     // The choice is a display preference kept in localStorage (not part of any design); <head>
     // applies it before the first paint, applyTheme() when it changes.
@@ -3937,6 +4382,7 @@
       buildGrids();
       rebuildScene();                              // sensor arrows take the theme's colour
       state.dofs.forEach((_, i) => renderPlot(i));
+      renderStudyPlot();
     }
     document.addEventListener('click', e => {
       if (!e.target.closest('#theme-toggle')) return;

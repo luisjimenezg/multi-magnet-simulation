@@ -37,6 +37,7 @@ movement and plot what each sensor reads.</p>
   <a href="#help-sensors">Sensors</a>
   <a href="#help-outputs">Outputs</a>
   <a href="#help-plots">Simulating, plots &amp; export</a>
+  <a href="#help-study">Studies: comparing variants</a>
   <a href="#help-files">Config files &amp; links</a>
   <a href="#help-engine">Engine, privacy &amp; local version</a>
   <a href="#help-tips">Tips &amp; troubleshooting</a>
@@ -363,6 +364,72 @@ in the plot and an empty CSV cell.</p>
 </section>
 
 <!-- ============================================================ -->
+<section id="help-study">
+<h2>Studies: comparing variants</h2>
+<p>The <strong>Study</strong> tab repeats one sweep for many <a href="#help-params">parameter</a>
+values and compares the results. You don't need it for normal use, and it adds nothing to a design
+until you fill it in.</p>
+<ol>
+  <li><strong>Vary</strong>: choose parameters and their values. Every combination is one variant.</li>
+  <li><strong>Sweep</strong>: choose the DOF each variant sweeps. The other DOFs stay at their
+      sliders. To cover another DOF too, choose it under <em>keeps the worst result across</em>: the
+      sweep is repeated at evenly spaced positions of that DOF, and each measurement keeps its worst
+      value.</li>
+  <li><strong>Measure</strong>: add at least one measurement, a formula that turns the whole sweep into
+      one number. <em>Better</em> says whether lower or higher is good. A <em>limit</em> is optional
+      and marks each variant as pass or fail.</li>
+  <li><strong>Run study</strong>. Click a column title to sort, best first.</li>
+</ol>
+
+<h3>Values</h3>
+<table>
+  <thead><tr><th>You type</th><th>Values</th></tr></thead>
+  <tbody>
+    <tr><td><code>6, 8, 10</code></td><td>those three</td></tr>
+    <tr><td><code>8:12</code></td><td>8, 9, 10, 11, 12</td></tr>
+    <tr><td><code>8:12:0.5</code></td><td>from 8 to 12 in steps of 0.5</td></tr>
+    <tr><td><code>5, pitch/2</code></td><td>5 and a formula of other parameters</td></tr>
+  </tbody>
+</table>
+
+<h3>Measurement functions</h3>
+<p>These take a formula with one value per step: sensors, outputs, <code>dofA</code>…, parameters.
+Around them you can calculate as usual, for example <code>span(psi) / 80</code>.</p>
+<table>
+  <thead><tr><th>Function</th><th>Result</th></tr></thead>
+  <tbody>
+    <tr><td><code>min(x)</code>, <code>max(x)</code>, <code>mean(x)</code></td><td>smallest, largest, average</td></tr>
+    <tr><td><code>maxabs(x)</code></td><td>largest size, ignoring the sign: <code>maxabs(theta - dofA)</code></td></tr>
+    <tr><td><code>rms(x)</code></td><td>root mean square</td></tr>
+    <tr><td><code>span(x)</code></td><td>largest minus smallest</td></tr>
+    <tr><td><code>monotonic(x)</code></td><td>1 if it always rises or always falls, otherwise 0</td></tr>
+    <tr><td><code>minslope(x)</code></td><td>flattest slope between two steps, per mm or degree</td></tr>
+    <tr><td><code>at(x, 5)</code></td><td>value where the swept DOF is 5</td></tr>
+    <tr><td><code>fiterror(x, y, 3)</code></td><td>largest error left after fitting y with a polynomial of
+        degree 3 in x</td></tr>
+    <tr><td><code>oddfiterror(x, y, 3)</code></td><td>the same with odd powers only: a1·x + a3·x³</td></tr>
+    <tr><td><code>fitcoef(x, y, 3, 1)</code>, <code>oddfitcoef(x, y, 3, 1)</code></td><td>the coefficient of
+        x¹ in those fits</td></tr>
+  </tbody>
+</table>
+<p>A fit is made again for every variant, so <code>oddfiterror(psi, dofA, 3)</code> shows how well a
+design <em>could</em> be calibrated, while an error computed with fixed factors shows how well the
+present calibration suits it. With one value inside, <code>min</code> and <code>max</code> work over the
+sweep; with several, <code>max(a, b)</code> is the ordinary function.</p>
+
+<h3>Results</h3>
+<ul>
+  <li><strong>start</strong> is the design as it was when you ran the study.</li>
+  <li><strong>Use</strong> puts a variant's values into the design; <em>Use</em> on the start row puts the
+      original ones back.</li>
+  <li>The chart shows one measurement against a parameter, optionally split by a second one as lines or
+      a heatmap. With more parameters it shows the best result over the rest.</li>
+  <li><strong>Export CSV</strong> saves every variant.</li>
+  <li>A variant that can't be built (a ring with no wall, say) shows its reason; the others still run.</li>
+</ul>
+<p>The setup is saved with the design; the results are not. The limit is 20,000 variants.</p>
+</section>
+
 <section id="help-files">
 <h2>Config files &amp; links</h2>
 <p>A design file is JSON: the whole design with formulas as typed, plus the slider positions. Files

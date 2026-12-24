@@ -23,7 +23,7 @@ CORE = """async () => {
   const request = async body => {
     const r = await fetch('/api/field', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
-    if (!r.ok) throw new Error(j.error);
+    if (!r.ok) throw Object.assign(new Error(j.error), { fromBackend: true });
     return j.results;
   };
   return runCoreTests(createSimCore(THREE), THREE, request);
@@ -79,6 +79,30 @@ def test_page(browser, base):
     page.locator("#slider-0").hover()
     page.locator("#slider-0").press("ArrowRight")
     page.wait_for_timeout(300)                                      # the 3D guides are drawn here
+
+    print("\nStudy tab")
+    p = open_page("config=demos/demo1_differential_button.json&engine=server")
+    check("opening the tab doesn't change the design", p.evaluate(
+        "(document.getElementById('tab-study').click(), !document.body.classList.contains('unsaved'))"))
+    p.click("[data-study-add=vary]")
+    values = p.locator('[data-study="vary.0.values"]')
+    values.fill("8:6")
+    check("a wrong range is explained and blocks the run",
+          "ends below" in p.locator('[data-problem="vary.0"]').inner_text() and p.locator("[data-study-run]").is_disabled())
+    name = p.locator('[data-study="vary.0.param"]').input_value()
+    before = float(p.evaluate("n => document.querySelector(`[data-path='params.${n}.value']`).value", 0))
+    values.fill(f"{before * 0.9}, {before}, {before * 1.1}")
+    p.select_option("#study-preset", label="Range of a signal")
+    p.locator('[data-study="measures.0.limit"]').fill("0")
+    p.click("[data-study-run]")
+    p.wait_for_selector(".study-table tbody tr:nth-child(4)", timeout=30_000)
+    check("Run lists the current design and every variant", p.locator(".study-table tbody tr").count() == 4, name)
+    check("the results are plotted", p.locator("#study-plot .main-svg").count() > 0)
+    p.click("[data-study-use='1']")
+    now = float(p.locator('[data-path="params.0.value"]').input_value())
+    check("Use puts the variant into the design", abs(now - before * 0.9) < 1e-6 and "Outdated" not in p.locator("#study-results").inner_text(), now)
+    p.click("[data-study-use='0']")
+    check("and 'start' restores it", float(p.locator('[data-path="params.0.value"]').input_value()) == before)
 
     check("no JavaScript errors", not errors, "; ".join(errors[:3]))
 

@@ -144,5 +144,105 @@ export async function runCoreTests(core, THREE, request) {
     same(lines[0], 'step_index,phys_value,sensor_0_hx_mT,sensor_1_hy_mT,sensor_2_hz_mT,out_q');
     same(lines[2], '1,45.0000,0.000000,2.000000,0.000000,');
   });
+
+  // ---- measurements ----
+  // Signals over xs = -2..2: S0 = x, S1 = x^3 + 0.5x, S2 = x^2.
+  const xs5 = [-2, -1, 0, 1, 2];
+  const line = { n: 5, xs: xs5, dofIndex: 0, dofHeld: [null], paramScopes: Array(5).fill(scope({ r: 10, half: 5 })),
+                 results: [xs5, xs5.map(x => x ** 3 + 0.5 * x), xs5.map(x => x * x)] };
+  const measure = (src, extra = {}) => {
+    const r = core.evalMeasure(design(extra), line, src);
+    if (r.error) throw new Error(`${src}: ${r.error}`);
+    return r.value;
+  };
+  const measureFails = (src, text, extra = {}) => {
+    const r = core.evalMeasure(design(extra), line, src);
+    if (!r.error || !r.error.includes(text)) throw new Error(`${src}: expected "${text}", got ${JSON.stringify(r)}`);
+  };
+  await test('measurements: whole-sweep functions', () => {
+    near(['min(S0)', 'max(S0)', 'maxabs(S0 - 1)', 'mean(S2)', 'rms(S0)', 'span(S2)', 'monotonic(S1)', 'monotonic(S2)', 'minslope(S2)', 'at(S2, 1.5)']
+      .map(s => measure(s)), [-2, 2, 3, 2, Math.SQRT2, 4, 1, 0, 1, 2.5]);
+  });
+  await test('measurements: mixed with ordinary formulas, parameters and outputs', () => {
+    near(measure('span(hx)/r + max(1, 3)'), 3.4);            // max of two numbers stays the ordinary function
+    near(measure('max(max(S0, 0.5))'), 2); near(measure('min(max(S0, 0.5))'), 0.5);
+    near(measure('maxabs(q)', { outputs: [{ name: 'q', expr: '2*S0' }] }), 4);
+  });
+  await test('measurements: polynomial fits', () => {
+    near(measure('fiterror(S0, S1, 3)'), 0, 1e-12); near(measure('oddfiterror(S0, S1, 3)'), 0, 1e-12);
+    near([1, 3].map(k => measure(`oddfitcoef(S0, S1, 3, ${k})`)), [0.5, 1], 1e-12);
+    near(measure('fitcoef(S0, S1, 1, 1)'), 3.9, 1e-12);      // slope = sum(xy) / sum(x^2) = 39 / 10
+    near(measure('fiterror(S0, S2, 1)'), 2, 1e-12);          // best line through x^2 is its mean, 2
+    near(measure('oddfiterror(S0, S2, 1)'), 4, 1e-12);       // no constant term: nothing fits x^2
+  });
+  await test('measurements: mistakes are explained', () => {
+    measureFails('S0 + max(S1)', "'S0' has one value per step"); measureFails('max(foo)', "unknown name 'foo'");
+    measureFails('max(1/S0)', 'undefined at 1 of 5'); measureFails('max(span(S0))', "can't be used inside");
+    measureFails('at(S0, 9)', 'outside the sweep'); measureFails('fiterror(S0, S1)', 'takes 3 arguments');
+    measureFails('fiterror(S0, S1, 7)', 'not enough different values'); measureFails('fitcoef(S0, S1, 3, 5)', 'no x^5 term');
+    measureFails('max(q)', "output 'q'", { outputs: [{ name: 'q', expr: 'nope' }] });
+  });
+
+  // ---- studies ----
+  await test('value lists: numbers, ranges, formulas', () => {
+    const list = t => core.expandValues(t, scope({ r: 10 }));
+    same(list('6, 8:10, 1:2:0.5').values, [6, 8, 9, 10, 1, 1.5, 2]);
+    same(list('0:0.3:0.1').values, [0, 0.1, 0.2, 0.3]); same(list('max(1, 2), r/2').values, ['max(1, 2)', 'r/2']);
+    for (const t of ['', '5:1', '1:5:0', '1:2:3:4', 'zz']) if (!list(t).error) throw new Error(`'${t}' should be an error`);
+  });
+  const study = extra => design({ study: { vary: [{ param: 'r', values: '6:10:2' }], measures: [{ name: 'B', expr: 'max(hypot(hx, hy, hz))' }], ...extra } });
+  await test('study: each variant equals its own sweep, and the design is untouched', async () => {
+    const cfg = study(), before = JSON.stringify(cfg), res = await core.runStudy(cfg, [0], request);
+    same([res.rows.map(r => r.params.r), res.rows[0].current, res.complete], [[10, 6, 8, 10], true, true]);
+    for (const row of res.rows) {
+      const one = core.withParams(cfg, row.set), sweep = await core.computeSweep(one, 0, [0], request);
+      near(row.values[0], Math.max(...sweep.xs.map((_, i) => Math.hypot(...sweep.results.map(a => a[i])))), 1e-12);
+    }
+    same(JSON.stringify(cfg), before);
+  });
+  await test('study: combinations, limits and CSV', async () => {
+    const res = await core.runStudy(design({ params: [{ name: 'r', value: 10 }, { name: 'd', value: 5 }],
+      study: { vary: [{ param: 'r', values: '7, 9' }, { param: 'd', values: '1:3' }], measures: [{ name: 'a, b', expr: 'r + max(dofA)', goal: 'max', limit: 98 }] } }), [0], request);
+    same(res.rows.slice(1).map(r => [r.params.r, r.params.d]), [[7, 1], [7, 2], [7, 3], [9, 1], [9, 2], [9, 3]]);
+    same(res.rows.map(r => r.pass), [true, false, false, false, true, true, true]);
+    same(core.studyCSV(res).split('\n').slice(0, 3), ['variant,r,d,"a, b",pass,error', 'current,10,5,100,yes,', '1,7,1,97,no,']);
+  });
+  await test('study: worst case across another DOF', async () => {
+    const dofs = [rot, { type: 'world-translation', x: 0, y: 0, z: 1, from: -4, to: 6, steps: 10 }];
+    const cfg = study({ vary: [], measures: [{ name: 'lo', expr: 'max(dofB)', goal: 'max' }, { name: 'hi', expr: 'max(dofB)', goal: 'min' }] });
+    cfg.dofs = design({ dofs }).dofs; cfg.study.across = { dof: 1, positions: 3 };
+    same((await core.runStudy(cfg, [0, 5], request)).rows[0].values, [-4, 6]);
+  });
+  await test('study: an invalid variant is an error in its row only', async () => {
+    const cfg = design({ params: [{ name: 'r', value: 10 }, { name: 'd', value: 5 }],
+      fixtures: [{ magnets: [{ diameter: 'd', height: 3, position: { x: 10, y: 0, z: 0 } }] }],
+      study: { vary: [{ param: 'd', values: '4, 0, 6, 7' }], measures: [{ name: 'B', expr: 'max(abs(hz))' }] } });
+    const { rows } = await core.runStudy(cfg, [0], request);
+    same(rows.map(r => r.values[0] === null), [false, false, true, false, false]);
+    if (!/dimension/.test(rows[2].errors[0]) || /step/.test(rows[2].errors[0])) throw new Error(rows[2].errors[0]);
+  });
+  await test('study: can sweep a parameter DOF', async () => {
+    const cfg = design({ params: [{ name: 'r', value: 10 }, { name: 'k', value: 2 }], dofs: [{ type: 'parameter', param: 'r', from: 6, to: 10, steps: 4 }],
+      study: { vary: [{ param: 'k', values: '1, 3' }], measures: [{ name: 'm', expr: 'span(k*r)' }] } });
+    same((await core.runStudy(cfg, [0], request)).rows.map(r => r.values[0]), [8, 4, 12]);
+    if (!core.measureProblem(cfg, 0, 'r + max(r)').includes('one value per step')) throw new Error('r changes along this sweep');
+    cfg.study.vary[0].param = 'r';
+    if (!core.checkStudy(cfg, [0]).errors.get('vary.0.param').includes('DOF A')) throw new Error('r is set by DOF A');
+  });
+  await test('study: cancelling keeps the finished rows; a lost engine stops it', async () => {
+    let n = 0;
+    const res = await core.runStudy(study({ vary: [{ param: 'r', values: '6:10:0.01' }] }), [0], request, { cancelled: () => n++ >= 3 });
+    if (res.complete || res.rows.length < 3 || res.rows.length > 20 || res.rows.some(r => r.values[0] === null)) throw new Error(`rows ${res.rows.length}`);
+    let msg = '';
+    try { await core.runStudy(study(), [0], async () => { throw new Error('gone'); }); } catch (e) { msg = e.message; }
+    same(msg, 'gone');
+  });
+  await test('study: repaired on load, and follows a removed DOF', () => {
+    same(design({ study: { dof: 9, across: { dof: 5 }, vary: 'x', measures: [{ expr: 'max(S0)' }] } }).study,
+         { dof: 0, across: null, vary: [], measures: [{ name: 'm0', expr: 'max(S0)', goal: 'min', limit: '' }] });
+    same('study' in design(), false);
+    const s = core.studyWithoutDof({ dof: 2, across: { dof: 1, positions: 5 }, vary: [], measures: [{ name: 'm', expr: 'max(dofC - dofB)' }] }, 1);
+    same([s.dof, s.across, s.measures[0].expr], [1, null, 'max(dofB - dofB_removed)']);
+  });
   return results;
 }

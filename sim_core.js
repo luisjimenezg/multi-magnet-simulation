@@ -1,5 +1,5 @@
 // The simulation logic without any user interface: design schema and migration, formulas, poses,
-// sweep requests, outputs and CSV.
+// sweep requests, outputs, CSV and studies (measurements across parameter variants).
 //
 // Nothing here reads the page or global state: every function gets the design it works on. `cfg` is
 // a RAW config (fields may be formulas), `st` a RESOLVED one (numbers only, from resolveConfig).
@@ -178,6 +178,7 @@ function createSimCore(THREE) {
       out.dofs = Array.isArray(o.dofs) ? o.dofs.filter(k => k >= 0 && k < allDofs.length) : allDofs.slice();
       return out;
     });
+    if (loaded.study !== undefined) loaded.study = normalizeStudy(loaded.study, loaded.dofs.length);
     return loaded;
   }
 
@@ -259,15 +260,19 @@ function createSimCore(THREE) {
     return toks;
   }
 
-  function _compileExpr(src) {
+  const STEPS = Symbol('steps');     // scope[STEPS] = { scopes, xs }: the sweep a measurement runs over
+
+  function _compileExpr(src, measures = null) {
     // Grammar: add := mul (('+'|'-') mul)* ; mul := unary (('*'|'/') unary)* ;
     //          unary := ('-'|'+') unary | pow ; pow := primary ('^' unary)? ;
     //          primary := number | name | func '(' args ')' | '(' add ')'
     // so -2^2 = -4 and 2^-1 = 0.5, as in maths.
+    // `measures` (MEASURE_FUNCS) also allows functions over a whole sweep: see compileMeasure.
     const toks = tokenizeExpr(src);
     if (!toks.length) throw new Error('empty expression');
     let p = 0;
-    const vars = new Set();
+    const vars = new Set(), stepVars = new Set();
+    let perStep = false;               // inside a measurement function's arguments
     const isOp = v => p < toks.length && toks[p].t === 'op' && toks[p].v === v;
     const where = () => (p < toks.length ? `'${src.slice(toks[p].s)}'` : 'end of expression');
     const expect = v => { if (!isOp(v)) throw new Error(`expected '${v}' at ${where()}`); p++; };
@@ -306,6 +311,8 @@ function createSimCore(THREE) {
         p++;
         if (isOp('(')) {
           p++;
+          const whole = measures && Object.hasOwn(measures, t.v) ? measureCall(t.v, measures[t.v]) : null;
+          if (whole) return whole;
           if (!Object.hasOwn(EXPR_FUNCS, t.v)) throw new Error(`unknown function '${t.v}'`);
           const fn = EXPR_FUNCS[t.v];
           const args = [];
@@ -320,7 +327,7 @@ function createSimCore(THREE) {
         }
         if (Object.hasOwn(EXPR_CONSTS, t.v)) { const v = EXPR_CONSTS[t.v]; return () => v; }
         const name = t.v;
-        vars.add(name);
+        (perStep ? stepVars : vars).add(name);
         return s => {
           const v = s[name];
           if (typeof v !== 'number') throw new Error(`unknown name '${name}'`);
@@ -331,9 +338,41 @@ function createSimCore(THREE) {
       throw new Error(`unexpected '${t.v}'`);
     }
 
+    function measureCall(name, def) {
+      // name( … ) with its arguments evaluated at every step, just after the '('. null = min / max
+      // with several arguments, or inside another measurement: the ordinary function.
+      const ordinary = Object.hasOwn(EXPR_FUNCS, name);
+      if (perStep) {
+        if (ordinary) return null;
+        throw new Error(`${name}() can't be used inside another measurement`);
+      }
+      const start = p, args = [];
+      perStep = true;
+      const before = new Set(stepVars);
+      try {
+        if (!isOp(')')) { args.push(add()); while (isOp(',')) { p++; args.push(add()); } }
+      } finally { perStep = false; }
+      if (ordinary && args.length !== 1) {
+        p = start; stepVars.clear(); before.forEach(v => stepVars.add(v));
+        return null;
+      }
+      expect(')');
+      if (args.length !== def.args.length) throw new Error(`${name}() takes ${def.args.length} argument${def.args.length === 1 ? '' : 's'}`);
+      return s => {
+        const { scopes, xs } = s[STEPS];
+        const vals = args.map((a, i) => {
+          if (def.args[i] === 'c') return a(scopes[0]);
+          const v = scopes.map(a), gaps = v.filter(x => !Number.isFinite(x)).length;
+          if (gaps) throw new Error(`undefined at ${gaps} of ${v.length} steps`);
+          return v;
+        });
+        return def.f(...vals, xs);
+      };
+    }
+
     const fn = add();
     if (p < toks.length) throw new Error(`unexpected ${where()}`);
-    return { fn, vars };
+    return { fn, vars, stepVars };
   }
 
   const _exprCache = new Map();
@@ -877,12 +916,11 @@ function createSimCore(THREE) {
     return out;
   }
 
-  function evalOutputs(cfg, sweep) {
-    // Evaluate every output formula at every step of a finished sweep.
-    // -> [{ name, unit, yaxis, values: Float64Array | null, error }]. A step where the formula
-    // is undefined (sqrt of a negative, division by 0) is NaN: a gap in the plot, empty in CSV.
-    // Only outputs ticked for this sweep's DOF are returned; `index` keeps each output's
-    // colour/name stable. Outputs are computed in dependency order (outputPlan), all of them, so
+  function sweepScopes(cfg, sweep) {
+    // Computes every output of a finished sweep. -> { scopes (per step: name -> value of sensors,
+    // parameters, DOFs and outputs), result(i) = output i's { values, error } }.
+
+    // Outputs are computed in dependency order (outputPlan), all of them, so
     // an output may use another one that is not shown in this sweep; the value it sees is the
     // other output's final one (after unwrap).
     const { names } = usableSensorNames(cfg);
@@ -919,10 +957,20 @@ function createSimCore(THREE) {
       computed.set(index, res);
       if (res.values && outNames[index]) scopes.forEach((sc, i) => { sc[outNames[index]] = res.values[i]; });
     });
+    const result = i => computed.get(i) || { values: null, error: plan.errors.get(`outputs.${i}.expr`) || 'not evaluated' };
+    return { scopes, result };
+  }
+
+  function evalOutputs(cfg, sweep) {
+    // Evaluate every output formula at every step of a finished sweep.
+    // -> [{ name, unit, yaxis, values: Float64Array | null, error }]. A step where the formula
+    // is undefined (sqrt of a negative, division by 0) is NaN: a gap in the plot, empty in CSV.
+    // Only outputs ticked for this sweep's DOF are returned; `index` keeps each output's
+    // colour/name stable.
+    const { result } = sweepScopes(cfg, sweep);
     return cfg.outputs.map((o, index) => ({ o, index }))
       .filter(({ o }) => (o.dofs || []).includes(sweep.dofIndex))
-      .map(({ o, index }) => ({ ...o, index,
-        ...(computed.get(index) || { values: null, error: plan.errors.get(`outputs.${index}.expr`) || 'not evaluated' }) }));
+      .map(({ o, index }) => ({ ...o, index, ...result(index) }));
   }
 
   function csvSafe(s) { return String(s).replace(/[^\w.-]+/g, '_'); }
@@ -947,6 +995,348 @@ function createSimCore(THREE) {
     return [header, ...rows].join('\n');
   }
 
+  // ---- Studies: measurements over a sweep, across parameter variants ----
+
+  // A measurement is a formula giving ONE number for a whole sweep. It is an ordinary formula plus
+  // the functions below, whose arguments are evaluated at every step: maxabs(theta - dofA).
+  // `args`: s = a formula with one value per step, c = a single number. f gets those (arrays for s)
+  // and xs, the swept DOF's values. min / max count here only with ONE argument; min(a, b) stays the
+  // ordinary function.
+  const diffs = v => Array.from({ length: v.length - 1 }, (_, i) => v[i + 1] - v[i]);
+  const least = v => v.reduce((a, b) => Math.min(a, b));
+  const most  = v => v.reduce((a, b) => Math.max(a, b));
+  const maxAbs = v => most(v.map(Math.abs));
+  const rmsOf  = v => Math.sqrt(v.reduce((a, b) => a + b * b, 0) / v.length);
+  const MEASURE_FUNCS = {
+    min:         { args: 's',    f: least },
+    max:         { args: 's',    f: most },
+    maxabs:      { args: 's',    f: maxAbs },
+    mean:        { args: 's',    f: v => v.reduce((a, b) => a + b, 0) / v.length },
+    rms:         { args: 's',    f: rmsOf },
+    span:        { args: 's',    f: v => most(v) - least(v) },
+    monotonic:   { args: 's',    f: v => { const d = diffs(v); return +(d.every(x => x > 0) || d.every(x => x < 0)); } },
+    minslope:    { args: 's',    f: (v, xs) => { const dx = diffs(xs); return least(diffs(v).map((d, i) => Math.abs(d / dx[i]))); } },
+    at:          { args: 'sc',   f: (v, x, xs) => valueAt(v, x, xs) },
+    fiterror:    { args: 'ssc',  f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, false)).residuals) },
+    oddfiterror: { args: 'ssc',  f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, true)).residuals) },
+    fitcoef:     { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, false) },
+    oddfitcoef:  { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, true) }
+  };
+
+  function valueAt(v, x, xs) {
+    // Value of a per-step signal where the swept DOF is x, interpolated between steps.
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const t = (x - xs[i]) / (xs[i + 1] - xs[i]);
+      if (t >= -1e-9 && t <= 1 + 1e-9) return v[i] + t * (v[i + 1] - v[i]);
+    }
+    throw new Error(`at(): ${fmtNum(x)} is outside the sweep (${fmtNum(xs[0])} to ${fmtNum(xs[xs.length - 1])})`);
+  }
+
+  function powers(n, odd) {
+    if (!Number.isInteger(n) || n < 1 || n > 9) throw new Error('the fit degree must be a whole number from 1 to 9');
+    return Array.from({ length: n + 1 }, (_, k) => k).filter(k => !odd || k % 2);
+  }
+
+  function polyFit(x, y, pows) {
+    // Least-squares fit y = sum c_k x^k over the powers `pows` -> { coefs, residuals }.
+    // x is scaled to +-1 and the basis orthogonalised (Gram-Schmidt, done twice), which keeps
+    // high degrees accurate where the plain normal equations would not be.
+    const scale = maxAbs(x) || 1, m = pows.length;
+    const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+    const Q = [], R = pows.map(() => new Array(m).fill(0));
+    pows.forEach((k, j) => {
+      const col = x.map(v => Math.pow(v / scale, k)), size = Math.sqrt(dot(col, col));
+      for (let pass = 0; pass < 2; pass++) {
+        Q.forEach((q, i) => { const r = dot(q, col); R[i][j] += r; q.forEach((v, t) => { col[t] -= r * v; }); });
+      }
+      const len = Math.sqrt(dot(col, col));
+      if (!(len > 1e-10 * size)) throw new Error(`not enough different values for a fit with ${m} coefficients`);
+      R[j][j] = len;
+      Q.push(col.map(v => v / len));
+    });
+    const residuals = y.slice(), b = [];
+    Q.forEach((q, i) => { b[i] = dot(q, residuals); q.forEach((v, t) => { residuals[t] -= b[i] * v; }); });
+    const c = new Array(m).fill(0);
+    for (let i = m - 1; i >= 0; i--) {
+      let v = b[i];
+      for (let j = i + 1; j < m; j++) v -= R[i][j] * c[j];
+      c[i] = v / R[i][i];
+    }
+    return { coefs: c.map((v, j) => v / Math.pow(scale, pows[j])), residuals };
+  }
+
+  function fitCoef(x, y, n, k, odd) {
+    const pows = powers(n, odd), i = pows.indexOf(k);
+    if (i < 0) throw new Error(`this fit has no x^${fmtNum(k)} term`);
+    return polyFit(x, y, pows).coefs[i];
+  }
+
+  function compileMeasure(src) {
+    // -> { fn(scope), vars (used directly), stepVars (used inside a measurement function) } | { error }.
+    try { return _compileExpr(String(src), MEASURE_FUNCS); } catch (err) { return { error: err.message }; }
+  }
+
+  function perStepNames(cfg, dofIndex) {
+    // Every name whose value changes along a sweep of DOF `dofIndex` -> Set.
+    const names = new Set(cfg.sensors.map((_, i) => `S${i}`));
+    cfg.dofs.forEach((_, k) => names.add(`dof${dofLabel(k)}`));
+    usableSensorNames(cfg).names.forEach(n => { if (n) names.add(n); });
+    usableOutputNames(cfg).names.forEach(n => { if (n) names.add(n); });
+    const d = cfg.dofs[dofIndex];
+    if (d && d.type === 'parameter') {
+      // The swept parameter and everything that depends on it.
+      const moving = new Set([d.param]);
+      for (let grown = true; grown;) {
+        grown = false;
+        cfg.params.forEach(p => {
+          if (moving.has(p.name) || typeof p.value !== 'string') return;
+          if ([...(compileExpr(p.value).vars || [])].some(v => moving.has(v))) { moving.add(p.name); grown = true; }
+        });
+      }
+      moving.forEach(n => names.add(n));
+    }
+    return names;
+  }
+
+  function measureProblem(cfg, dofIndex, src) {
+    // Why the measurement formula can't work on this design, without running anything (null = fine).
+    const c = compileMeasure(src ?? '');
+    if (c.error) return c.error;
+    const moving = perStepNames(cfg, dofIndex), params = new Set(cfg.params.map(p => p.name));
+    for (const v of c.vars) {
+      if (moving.has(v)) return `'${v}' has one value per step: use it inside a measurement, e.g. max(${v})`;
+      if (!params.has(v)) return `unknown name '${v}'`;
+    }
+    for (const v of c.stepVars) if (!moving.has(v) && !params.has(v)) return `unknown name '${v}'`;
+    return null;
+  }
+
+  function evalMeasure(cfg, sweep, src, prepared = sweepScopes(cfg, sweep)) {
+    // -> { value } or { error } for one measurement formula on a finished sweep.
+    const problem = measureProblem(cfg, sweep.dofIndex, src);
+    if (problem) return { error: problem };
+    const c = compileMeasure(src);
+    // A name that is an output without a result: say why, instead of "unknown name".
+    const outNames = usableOutputNames(cfg).names;
+    for (const v of c.stepVars) {
+      const i = outNames.indexOf(v), r = i >= 0 && prepared.result(i);
+      if (r && !r.values) return { error: `output '${v}': ${r.error}` };
+    }
+    const scope = Object.create(sweep.paramScopes[0] || null);
+    scope[STEPS] = { scopes: prepared.scopes, xs: Array.from(sweep.xs) };
+    try {
+      const value = c.fn(scope);
+      return Number.isFinite(value) ? { value } : { error: 'result is not a finite number' };
+    } catch (err) { return { error: err.message }; }
+  }
+
+  const STUDY_MAX_VARIANTS = 20000;
+  function defaultStudy() {
+    // dof: the DOF that is swept; across: repeat at `positions` positions of another DOF and keep
+    // each measurement's worst value (null = the other DOFs stay at their sliders).
+    return { dof: 0, across: null, vary: [], measures: [] };
+  }
+  function defaultMeasure(name, expr) { return { name, expr, goal: 'min', limit: '' }; }
+
+  function normalizeStudy(s, nDofs) {
+    // Fill in / repair a study from a file. Unknown DOFs fall back to "the first" / "none".
+    const out = Object.assign(defaultStudy(), s && typeof s === 'object' && !Array.isArray(s) ? s : {});
+    const isDof = k => Number.isInteger(k) && k >= 0 && k < nDofs;
+    if (!isDof(out.dof)) out.dof = 0;
+    out.across = out.across && isDof(out.across.dof) ? { dof: out.across.dof, positions: out.across.positions ?? 5 } : null;
+    const list = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object');
+    out.vary = list(out.vary).map(v => ({ param: String(v.param ?? ''), values: String(v.values ?? '') }));
+    out.measures = list(out.measures).map((m, i) => ({
+      name: String(m.name ?? `m${i}`), expr: String(m.expr ?? ''), goal: m.goal === 'max' ? 'max' : 'min', limit: m.limit ?? '' }));
+    return out;
+  }
+
+  function studyWithoutDof(study, k) {
+    // The study after DOF k was removed from the design (later DOFs move down one letter).
+    const shift = j => (j > k ? j - 1 : j);
+    const out = structuredClone(study);
+    out.dof = study.dof === k ? 0 : shift(study.dof);
+    if (out.across) out.across = study.across.dof === k ? null : { ...out.across, dof: shift(study.across.dof) };
+    if (out.across && out.across.dof === out.dof) out.across = null;
+    out.measures.forEach(m => { m.expr = renumberDofRefs(m.expr, k); });
+    return out;
+  }
+
+  function expandValues(text, scope) {
+    // "6, 8, 10", ranges "8:12" (step 1) or "8:12:0.5" (both ends included), formulas "pitch/2"
+    // -> { values: [number | formula] } or { error }. The same notation as automate_export.py.
+    const items = splitTop(normalizeExprText(text), ',').map(t => t.trim()).filter(Boolean);
+    if (!items.length) return { error: 'enter values, e.g. 6, 8, 10 or 8:12:0.5' };
+    const values = [];
+    for (const item of items) {
+      const parts = splitTop(item, ':');
+      if (parts.length > 3) return { error: `'${item}': expected from:to or from:to:step` };
+      const nums = [];
+      for (const p of parts) {
+        const r = evalExpr(p, scope);
+        if (r.error) return { error: `'${p.trim()}': ${r.error}` };
+        nums.push(r.value);
+      }
+      if (parts.length === 1) { values.push(parseRawInput(item)); continue; }
+      const [from, to, step = 1] = nums;
+      if (!(step > 0)) return { error: `'${item}': the step must be positive` };
+      if (to < from) return { error: `'${item}': the range ends below its start` };
+      const n = Math.floor((to - from) / step + 1e-9) + 1;
+      if (n > STUDY_MAX_VARIANTS) return { error: `'${item}': too many values (${n})` };
+      for (let i = 0; i < n; i++) values.push(+(from + i * step).toFixed(10));
+    }
+    return { values };
+  }
+  function splitTop(text, sep) {
+    // Split at `sep` outside parentheses, so a formula like max(a, b) stays one item.
+    const out = ['']; let depth = 0;
+    for (const c of text) {
+      if (c === '(') depth++; else if (c === ')') depth--;
+      if (c === sep && depth === 0) out.push(''); else out[out.length - 1] += c;
+    }
+    return out;
+  }
+
+  function checkStudy(cfg, steps) {
+    // Everything that would keep cfg.study from running, found without running it.
+    // -> { errors: Map(path in the study -> message), variants, sweeps, lists }.
+    const study = cfg.study, errors = new Map();
+    const { state, errors: designErrors } = resolveConfig(cfg, steps, null);
+    if (designErrors.size) {
+      const [path, msg] = designErrors.entries().next().value;
+      errors.set('design', `the design has an error (${path}: ${msg})`);
+    } else {
+      const why = sweepProblem(state, study.dof);
+      if (why) errors.set('dof', why);
+    }
+    let positions = 1;
+    if (study.across) {
+      const n = study.across.positions, max = state.dofs[study.across.dof].steps + 1;
+      if (study.across.dof === study.dof) errors.set('across', 'choose a DOF other than the swept one');
+      else if (!Number.isInteger(n) || n < 2) errors.set('across', 'use 2 or more positions');
+      else positions = Math.min(n, max);
+    }
+    const seen = new Set();
+    const lists = study.vary.map((v, i) => {
+      const p = cfg.params.find(q => q.name === v.param);
+      const driver = cfg.dofs.findIndex(d => d.type === 'parameter' && d.param === v.param);
+      if (!p) errors.set(`vary.${i}.param`, v.param ? `there is no parameter '${v.param}'` : 'choose a parameter');
+      else if (seen.has(v.param)) errors.set(`vary.${i}.param`, `'${v.param}' is already varied`);
+      else if (driver >= 0) errors.set(`vary.${i}.param`, `'${v.param}' is set by DOF ${dofLabel(driver)}'s slider`);
+      seen.add(v.param);
+      const r = expandValues(v.values, state.params);
+      if (r.error) { errors.set(`vary.${i}.values`, r.error); return []; }
+      return r.values;
+    });
+    if (!study.measures.length) errors.set('measures', 'add at least one measurement');
+    study.measures.forEach((m, i) => {
+      const why = measureProblem(cfg, study.dof, m.expr);
+      if (why) errors.set(`measures.${i}.expr`, why);
+      if (m.limit !== '') { const r = evalExpr(m.limit, state.params); if (r.error) errors.set(`measures.${i}.limit`, r.error); }
+    });
+    const variants = lists.reduce((n, l) => n * l.length, 1);
+    if (variants > STUDY_MAX_VARIANTS) errors.set('vary', `${variants} variants: the maximum is ${STUDY_MAX_VARIANTS}`);
+    return { errors, variants, positions, sweeps: variants * positions, lists, params: state.params };
+  }
+
+  function withParams(cfg, values) {
+    // The design with some parameters set to other values. Shares everything else with `cfg`.
+    return { ...cfg, params: cfg.params.map(p => (Object.hasOwn(values, p.name) ? { ...p, value: values[p.name] } : p)) };
+  }
+
+  async function runStudy(cfg, steps, request, { onProgress = () => {}, cancelled = () => false } = {}) {
+    // Runs cfg.study with the DOFs that are not swept at `steps`. -> { params, measures, rows,
+    // complete }. rows[0] is the design as it is; the others are the variants, the first varied
+    // parameter changing slowest. A row: { current, set (name -> value to use), params (resolved
+    // numbers), values, errors (one per measurement), pass (null without limits) }.
+    // An invalid variant (a ring thicker than its hole, …) is an error in its row, not a stop.
+    const plan = checkStudy(cfg, steps);
+    if (plan.errors.size) throw new Error(plan.errors.values().next().value);
+    const { dof, across, vary, measures } = cfg.study;
+    const names = vary.map(v => v.param);
+    const limits = measures.map(m => (m.limit === '' ? null : evalExpr(m.limit, plan.params).value));
+
+    const positions = [];
+    if (across) {
+      const top = resolveConfig(cfg, steps, null).state.dofs[across.dof].steps;
+      for (let i = 0; i < plan.positions; i++) positions.push(Math.round(i * top / (plan.positions - 1)));
+    } else positions.push(null);
+
+    let combos = [[]];
+    plan.lists.forEach(list => { combos = combos.flatMap(c => list.map(v => [...c, v])); });
+    const own = Object.fromEntries(names.map(n => [n, cfg.params.find(p => p.name === n).value]));
+    const sets = [own, ...(names.length ? combos.map(c => Object.fromEntries(c.map((v, i) => [names[i], v]))) : [])];
+    const rows = sets.map((set, i) => ({ current: i === 0, set, params: {}, values: measures.map(() => null), errors: measures.map(() => null), pass: null }));
+
+    const fail = (row, msg) => { row.errors = row.errors.map(e => e || msg); };
+    const record = (job, results) => {
+      const { body, errors, ...sweep } = job.built;
+      sweep.results = results.map(a => Float64Array.from(a));
+      const prepared = sweepScopes(job.cfg, sweep);
+      measures.forEach((m, k) => {
+        const r = evalMeasure(job.cfg, sweep, m.expr, prepared), was = job.row.values[k];
+        if (r.error) job.row.errors[k] = job.row.errors[k] || r.error;
+        else if (was === null || (m.goal === 'max' ? r.value < was : r.value > was)) job.row.values[k] = r.value;   // the worst so far
+      });
+    };
+    const compute = async jobs => {
+      // Several sweeps in one request, as consecutive frames: one round trip instead of many.
+      const frames = jobs.flatMap(j => j.built.body.frames || [j.built.body]);
+      let results;
+      try { results = await request({ frames }); }
+      catch (e) {
+        if (!e.fromBackend) throw e;                            // the engine is gone, not a bad variant
+        if (jobs.length === 1) { fail(jobs[0].row, e.message.replace(/^step \d+: /, '')); return; }
+        for (const j of jobs) await compute([j]);              // find the invalid one(s)
+        return;
+      }
+      let at = 0;
+      jobs.forEach(j => { record(j, results.map(r => r.slice(at, at + j.built.n))); at += j.built.n; });
+    };
+
+    const total = rows.length * positions.length;
+    let done = 0, size = 1, stopped = false;
+    while (done < total) {
+      if (cancelled()) { stopped = true; break; }
+      const t0 = Date.now(), jobs = [], end = Math.min(total, done + size);
+      for (; done < end; done++) {
+        const row = rows[Math.floor(done / positions.length)], pos = positions[done % positions.length];
+        const variant = withParams(cfg, row.set), at = steps.slice();
+        if (pos !== null) at[across.dof] = pos;
+        const { state, errors } = resolveConfig(variant, at, null);
+        names.forEach(n => { row.params[n] = state.params[n]; });
+        const why = errors.size ? errors.values().next().value : sweepProblem(state, dof);
+        if (why) { fail(row, why); continue; }
+        jobs.push({ row, cfg: variant, built: buildSweep(variant, dof, at) });
+      }
+      if (jobs.length) await compute(jobs);
+      // Aim at a fraction of a second per request: quick, yet Cancel and the progress bar react.
+      const ms = Date.now() - t0;
+      if (ms < 150) size = Math.min(size * 2, 64); else if (ms > 500) size = Math.max(1, size >> 1);
+      onProgress(done, total);
+    }
+
+    const finished = rows.slice(0, Math.floor(done / positions.length));
+    finished.forEach(row => {
+      row.errors.forEach((e, k) => { if (e) row.values[k] = null; });
+      if (limits.every(l => l === null)) return;
+      row.pass = measures.every((m, k) => limits[k] === null
+        || (row.values[k] !== null && (m.goal === 'max' ? row.values[k] >= limits[k] : row.values[k] <= limits[k])));
+    });
+    return { params: names, measures: measures.map((m, k) => ({ ...m, limitValue: limits[k] })), rows: finished, complete: !stopped };
+  }
+
+  function studyCSV(result) {
+    // One line per variant: its parameters, its measurements (empty = error), pass and the errors.
+    const q = s => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+    const limited = result.measures.some(m => m.limitValue !== null);
+    const head = ['variant', ...result.params, ...result.measures.map((m, i) => m.name || `m${i}`), ...(limited ? ['pass'] : []), 'error'];
+    const num = v => (Number.isFinite(v) ? String(+v.toPrecision(9)) : '');
+    const lines = result.rows.map((r, i) => [r.current ? 'current' : i, ...result.params.map(n => num(r.params[n])),
+      ...r.values.map(num), ...(limited ? [r.pass ? 'yes' : 'no'] : []), [...new Set(r.errors.filter(Boolean))].join('; ')]);
+    return [head, ...lines].map(l => l.map(v => q(String(v))).join(',')).join('\n');
+  }
+
   return {
     normalizeMagnet, normalizeFixture, defaultMagnet, polarizationToMagDir, defaultSensor, defaultDOF, MAX_DOFS, dofLabel,
     defaultFixture, defaultConfig, defaultParam, defaultOutput, migrateConfig,
@@ -954,6 +1344,7 @@ function createSimCore(THREE) {
     renumberSensorRefs, renumberDofRefs,
     magnetOrientationQuat, magLocalDir, magnetLocalToFixture, dofValueAt, dofOffsetMatrix, dofFrameMatrix, fixtureWorldMatrix,
     magnetWorldPose, buildSweep, computeSweep, sweepProblem,
-    usableSensorNames, usableOutputNames, outputPlan, outputProblems, unwrapDeg, evalOutputs, buildCSV
+    usableSensorNames, usableOutputNames, outputPlan, outputProblems, unwrapDeg, evalOutputs, buildCSV,
+    defaultStudy, defaultMeasure, studyWithoutDof, expandValues, measureProblem, evalMeasure, checkStudy, withParams, runStudy, studyCSV
   };
 }

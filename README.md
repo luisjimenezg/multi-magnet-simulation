@@ -327,6 +327,24 @@ field turns amber. The line under the Outputs section lists every name a formula
 
 ---
 
+## Studies: comparing variants
+
+The **Study** tab (above the 3D view) repeats one DOF sweep for every combination of some parameter
+values and reduces each sweep to a few numbers, e.g. "largest readout error for magnet distances 8 to
+12 mm". It is optional: a design without a study is saved exactly as before.
+
+- **Vary**: parameters and values: `6, 8, 10`, `8:12` (step 1) or `8:12:0.5`.
+- **Sweep**: the DOF to sweep, and optionally another DOF across which the worst result is kept.
+- **Measure**: formulas giving one number per sweep, with an optional pass/fail limit. Functions:
+  `min max maxabs mean rms span monotonic minslope at`, plus `fiterror(x, y, n)`,
+  `oddfiterror(x, y, n)`, `fitcoef(x, y, n, k)` and `oddfitcoef(x, y, n, k)` for polynomial fits, which
+  are redone for every variant.
+
+Results are a sortable table, a line plot or heatmap, and a CSV. **Use** puts a variant into the design.
+The setup is stored in the config as `study`; the in-app help explains each function.
+
+---
+
 ## Degrees of freedom (DOFs)
 
 DOFs describe how the fixtures can move. The app starts with **two** DOFs (A and B); use **+ Add
