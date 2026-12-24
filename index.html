@@ -3687,7 +3687,7 @@
 
     async function downloadCSV(dofIndex, sweep, askWhere = false) {
       // askWhere (the Export CSV button): the system Save dialog where available. URL-driven
-      // exports (automate_export.py) always download directly.
+      // exports always download directly.
       return saveCSVFile(buildCSV(sweep), `dof${dofLabel(dofIndex)}_sweep.csv`, askWhere);
     }
     async function saveCSVFile(text, name, askWhere) {
@@ -4515,7 +4515,7 @@
       if (paramChanged) { renderSidebar(); notifyConfigChange(); }
 
       // Letter-based params map A->dofs[0], B->dofs[1], C->dofs[2], D->dofs[3] (backward compatible
-      // with automate_export.py). Out-of-range letters are ignored.
+      // with older links). Out-of-range letters are ignored.
       const letterToIndex = ch => ch.charCodeAt(0) - 65;
       state.dofs.forEach((dof, i) => {
         const p = params.get(`step${dofLabel(i)}`);
@@ -4528,8 +4528,7 @@
       refreshResolved();     // parameter DOF sliders change the geometry, not just poses
 
       const simulate = params.get('simulate') || '';
-      // Each sweep runs on its own; a skipped or failed one says why in the console (automate_export.py
-      // reports these messages for a job that produced no CSV).
+      // Each sweep runs on its own; a skipped or failed one says why in the console.
       for (const ch of simulate) {
         const i = letterToIndex(ch);
         if (i < 0 || i >= state.dofs.length) { console.warn(`[URL params] sweep ${ch} not run: the config has no DOF ${ch}`); continue; }

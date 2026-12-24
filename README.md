@@ -610,7 +610,7 @@ http://localhost:8000/index.html?config=my_config.json&simulate=AB&export=AB
 
 ## Batch export with `automate_export.py`
 
-`automate_export.py` drives the URL parameter API from Python to generate many CSV files in one run, without any manual interaction.
+`automate_export.py` generates many CSV files in one run, without any manual interaction: plain sweeps, or the [studies](#studies-comparing-variants) saved in your designs.
 
 ### Requirements
 
@@ -626,8 +626,8 @@ playwright install chromium
    out-of-range steps are warnings (the app clamps them).
 2. Starts **its own** `server.py` on a free port (waits until it answers) — so an already-running
    copy, possibly older, is never used by accident.
-3. Opens headless Chromium (Playwright) and, for every job, loads the app with URL parameters
-   (`config`, `engine=server`, `step…`, `param.…`, `simulate`, `export`), several jobs at a time.
+3. Opens the app once in headless Chromium (Playwright) and runs its simulation code
+   (`sim_core.js`) for every job, several at a time. The CSVs are the same as the app's own.
 4. Saves each CSV to `exports/` and updates `exports/manifest.csv`, then stops the server. A job
    that produced no CSV prints the app's reason (e.g. an expression error) and the script exits
    with code 1.
@@ -642,8 +642,8 @@ Edit the constants at the top of `automate_export.py` and run `python automate_e
 | `SWEEP_A_B_FIXED`    | `range(13)` — steps 0 … 12   | Sweep DOF A; B is held at each of these step indices (`[]` = no A sweeps)   |
 | `SWEEP_B_A_FIXED`    | `[0, 5, 10, 15, 20]`         | Sweep DOF B; A is held at each of these step indices (`[]` = no B sweeps)   |
 | `PARAM_VARIANTS`     | `{}`                         | e.g. `{"gap": [6, 8, 10], "pitch": [12, 14]}`: every job runs once per combination |
-| `DOWNLOAD_TIMEOUT_S` | `60`                         | Per-sweep timeout in seconds                                                |
-| `PARALLEL_PAGES`     | `4`                          | Sweeps run at the same time                                                 |
+| `DOWNLOAD_TIMEOUT_S` | `60`                         | Longest wait for one calculation request, in seconds                        |
+| `PARALLEL_PAGES`     | `4`                          | Jobs run at the same time                                                   |
 
 ### Option 2 — command line (no file editing)
 
@@ -654,6 +654,9 @@ python automate_export.py my_design.json --sweep A --hold B=0:8 --param gap=6,8,
 # two parameters -> every combination; sweep both A and B
 python automate_export.py my_design.json --sweep AB --hold A=0,20 --hold B=0:12:4 --param pitch=12:16:2 --param gap=5,7
 
+# the studies saved in two designs
+python automate_export.py design_a.json design_b.json --study
+
 # list the jobs (and run the checks) without running anything
 python automate_export.py my_design.json --sweep A --param gap=6,8 --dry-run
 ```
@@ -662,10 +665,11 @@ python automate_export.py my_design.json --sweep A --param gap=6,8 --dry-run
 | --- | --- |
 | `CONFIG …` | one or more config files (inside the project folder) |
 | `--sweep A` | DOF letter(s) to sweep: `A`, `AB`, `ABC` … (default `A`) |
+| `--study` | run the study saved in each config (Study tab) instead of plain sweeps; one CSV per config, one line per variant. `--hold` and `--param` still apply to whatever the study doesn't move or vary itself |
 | `--hold B=0:12` | hold DOF B at each of these steps (repeatable). A DOF that is neither swept nor held stays at the config's saved slider position |
 | `--param gap=6,8,10` | run once per value (repeatable → every combination). Values may be expressions, e.g. `--param "pitch=2*gap"` |
 | `--out DIR` | output folder (default `exports/`) |
-| `--parallel N`, `--timeout S`, `--port P` | sweeps at a time (4), seconds per sweep (60), server port (a free one) |
+| `--parallel N`, `--timeout S`, `--port P` | jobs at a time (4), longest wait for one calculation request in seconds (60), server port (a free one) |
 | `--dry-run` | print the jobs and checks only |
 
 Value lists: `6,8,10`, or an inclusive range `0:12`, or with a step `0:12:3` / `1.5:3:0.5`.
@@ -679,7 +683,7 @@ Progress is printed as each file is saved:
 Starting server.py on port 59757 ...
 [1/39] sweep A | my_design.json | B=0 | gap=6 ... saved -> my_design_dofA_Bstep0_gap6.csv
 ...
-Done in 12 s: 39/39 CSV file(s) in .../exports  (index: manifest.csv)
+Done in 3.1 s: 39/39 CSV file(s) in .../exports  (index: manifest.csv)
 ```
 
 ### Output files
@@ -690,6 +694,7 @@ exports/<config_stem>_dof<swept>[_<held>step<N> …][_<param><value> …].csv
 
 - `my_design_dofA_Bstep3.csv` — DOF A swept, B held at step 3 (same names as before when no
   parameters vary, so existing spreadsheets keep working)
+- `my_design_study.csv`: the results table of the design's saved study (`--study`)
 - `my_design_dofB_Astep20_gap8_pitch14.csv` — DOF B swept, A at step 20, `gap = 8`, `pitch = 14`
 
 `exports/manifest.csv` lists every file with its config, swept DOF, held steps and parameter

@@ -4,6 +4,7 @@ Tests of the app in a real (headless) browser:
   1. test_core.js: formulas, migration, poses, sweeps and outputs of sim_core.js.
   2. The page itself: every demo loads and sweeps, and the main editing actions work, with no
      JavaScript error anywhere.
+  3. automate_export.py: gives the app's own CSV, and runs saved studies.
 
 Starts its own server.py on a free port. Needs internet access (Three.js, Plotly and Pico CSS come
 from a CDN) and the automation packages:
@@ -13,7 +14,11 @@ Usage:
     python test_app.py
 """
 
+import json
+import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 from automate_export import ROOT, free_port, start_server
 
@@ -107,6 +112,42 @@ def test_page(browser, base):
     check("no JavaScript errors", not errors, "; ".join(errors[:3]))
 
 
+def test_automation(browser, base):
+    print("\nautomate_export.py")
+    demo = "demos/demo1_differential_button.json"
+    page = browser.new_context(bypass_csp=True).new_page()
+    page.goto(f"{base}/index.html?config={demo}&engine=server&stepB=3&param.pitch=12&simulate=A&export=A", wait_until="load")
+    page.wait_for_function(READY, timeout=60_000)
+    by_app = page.evaluate("window.__sim_export.A")
+    page.close()
+
+    # A copy of the demo with a study; configs have to be inside the project folder.
+    with tempfile.TemporaryDirectory(prefix="test_tmp_", dir=ROOT) as tmp:
+        design = json.loads((ROOT / demo).read_text(encoding="utf-8"))
+        design["study"] = {"dof": 0, "vary": [{"param": "pitch", "values": "12:14"}],
+                           "measures": [{"name": "range", "expr": "span(S0)", "goal": "max", "limit": 0}]}
+        config = Path(tmp) / "with_study.json"
+        config.write_text(json.dumps(design), encoding="utf-8")
+
+        def run(*args):
+            r = subprocess.run([sys.executable, str(ROOT / "automate_export.py"), *map(str, args), "--out", tmp],
+                               cwd=ROOT, capture_output=True, text=True, timeout=120)
+            return r.returncode, r.stdout + r.stderr
+
+        code, out = run(demo, "--sweep", "A", "--hold", "B=3", "--param", "pitch=12")
+        made = Path(tmp) / "demo1_differential_button_dofA_Bstep3_pitch12.csv"
+        check("a sweep's CSV equals the app's own", code == 0 and made.read_text(encoding="utf-8") == by_app, out)
+        code, out = run(config, "--study")
+        table = Path(tmp) / "with_study_study.csv"
+        lines = table.read_text(encoding="utf-8").splitlines() if table.exists() else []
+        check("--study saves one line per variant", code == 0 and lines[:1] == ["variant,pitch,range,pass,error"] and len(lines) == 5, out)
+        code, out = run(demo, "--sweep", "A", "--param", "pitch=12,nope")
+        check("a job that can't run says why; the others are saved",
+              code == 1 and "unknown name 'nope'" in out and "1/2 CSV" in out, out)
+        code, out = run(demo, "--study")
+        check("--study without a saved study is explained", code == 1 and "no saved study" in out, out)
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -119,6 +160,7 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
             test_page(browser, f"http://127.0.0.1:{port}")
+            test_automation(browser, f"http://127.0.0.1:{port}")
             browser.close()
     finally:
         server.terminate()

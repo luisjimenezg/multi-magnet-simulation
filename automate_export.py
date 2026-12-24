@@ -1,10 +1,13 @@
 """
 Batch CSV export for multi-magnet-simulation (local version).
 
-Starts its own server.py on a free port, drives index.html headlessly with Playwright through the
-app's URL parameters, and saves one CSV per  config x sweep x held DOF steps x parameter values
-into exports/, plus exports/manifest.csv describing every file (config, sweep, held steps,
-parameter values).
+Starts its own server.py on a free port, opens the app once in a headless browser (Playwright) and
+runs its simulation code (sim_core.js) for every job. Saves one CSV per  config x sweep x held DOF
+steps x parameter values  into exports/, plus exports/manifest.csv describing every file (config,
+sweep, held steps, parameter values).
+
+With --study it runs the study saved in each config (the app's Study tab) and saves its results
+table, one line per variant.
 
 Setup (one-time):
     pip install -r requirements-automation.txt
@@ -13,6 +16,7 @@ Setup (one-time):
 Usage:
     python automate_export.py              # the settings below (CONFIGS, SWEEP_*, PARAM_VARIANTS)
     python automate_export.py CONFIG [CONFIG ...] [--sweep A] [--hold B=0:12] [--param gap=6,8,10]
+    python automate_export.py CONFIG [CONFIG ...] --study
     python automate_export.py --help
 
 Value lists (for --hold and --param):  6,8,10   or a range  0:12  (inclusive)  or  0:12:3  (step).
@@ -23,6 +27,8 @@ Examples:
     python automate_export.py demos/demo1_differential_button.json --sweep A --hold B=0:8 --param gap=6,8,10
     # two parameters -> every combination; sweep both A and B
     python automate_export.py my_design.json --sweep AB --param pitch=12:16:2 --param gap=5,7
+    # the studies saved in two designs, side by side
+    python automate_export.py design_a.json design_b.json --study
     # list the jobs without running anything
     python automate_export.py my_design.json --sweep A --param gap=6,8 --dry-run
 """
@@ -40,7 +46,6 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent
 
@@ -68,8 +73,8 @@ SWEEP_B_A_FIXED = [0, 5, 10, 15, 20]
 PARAM_VARIANTS = {}
 
 OUTPUT_DIR = ROOT / "exports"
-DOWNLOAD_TIMEOUT_S = 60        # per sweep
-PARALLEL_PAGES = 4             # sweeps run at the same time (separate headless browser tabs)
+DOWNLOAD_TIMEOUT_S = 60        # per calculation request
+PARALLEL_PAGES = 4             # jobs run at the same time
 
 # ---------------------------------------------------------------------------------------------
 
@@ -129,6 +134,8 @@ class Config:
         if not isinstance(dofs, list):          # legacy configs: dofA / dofB
             dofs = [d for d in (cfg.get("dofA"), cfg.get("dofB")) if d]
         self.dofs = dofs
+        study = cfg.get("study")
+        self.study = study if isinstance(study, dict) else None
         self.params = [p.get("name") for p in cfg.get("params", []) if p.get("name")]
         # parameter -> letter of the DOF whose slider sets it (a URL override would be ignored)
         self.driven = {d.get("param"): LETTERS[i] for i, d in enumerate(dofs)
@@ -151,11 +158,12 @@ def resolve_config_path(arg):
         raise SystemExit(f"{arg}: config files must be inside {ROOT} (the server only serves that folder)")
 
 
-def make_job(cfg, sweep, holds, params):
-    name = f"{Path(cfg.rel).stem}_dof{sweep}"
+def make_job(cfg, sweep, holds, params, study=False):
+    """One CSV: a sweep of DOF `sweep`, or (study=True) the config's saved study."""
+    name = f"{Path(cfg.rel).stem}_study" if study else f"{Path(cfg.rel).stem}_dof{sweep}"
     name += "".join(f"_{L}step{s}" for L, s in holds.items())
     name += "".join(f"_{k}{safe(v)}" for k, v in params.items())
-    return dict(config=cfg, sweep=sweep, holds=holds, params=params, dest=OUTPUT_DIR / f"{name}.csv")
+    return dict(config=cfg, sweep=sweep, study=study, holds=holds, params=params, dest=OUTPUT_DIR / f"{name}.csv")
 
 
 def param_combos(variants):
@@ -196,6 +204,10 @@ def jobs_from_args(args):
     for arg in args.configs:
         cfg = Config(resolve_config_path(arg))
         for params in param_combos(variants):
+            if args.study:
+                for steps in itertools.product(*(holds[L] for L in sorted(holds))):
+                    jobs.append(make_job(cfg, "", dict(zip(sorted(holds), steps)), params, study=True))
+                continue
             for sweep in sweeps:
                 held = {L: v for L, v in sorted(holds.items()) if L != sweep}
                 for steps in itertools.product(*held.values()):
@@ -208,7 +220,18 @@ def check_jobs(jobs):
     errors, warnings = set(), set()
     for j in jobs:
         cfg, n = j["config"], len(j["config"].dofs)
-        for L in [j["sweep"], *j["holds"]]:
+        if j["study"]:
+            if cfg.study is None:
+                errors.add(f"{cfg.rel}: has no saved study - set one up in the app's Study tab and save the design")
+                continue
+            across = cfg.study.get("across") or {}
+            for L in j["holds"]:
+                if LETTERS.index(L) in (cfg.study.get("dof", 0), across.get("dof")):
+                    errors.add(f"{cfg.rel}: the study moves DOF {L} itself, so it can't be held")
+            for v in cfg.study.get("vary") or []:
+                if v.get("param") in j["params"]:
+                    errors.add(f"{cfg.rel}: the study already varies {v['param']!r}")
+        for L in [*j["sweep"], *j["holds"]]:
             if LETTERS.index(L) >= n:
                 errors.add(f"{cfg.rel}: has {n} DOF(s), there is no DOF {L}")
         for L, s in j["holds"].items():
@@ -225,18 +248,10 @@ def check_jobs(jobs):
     return sorted(errors), sorted(warnings)
 
 
-def job_url(base, j):
-    q = [f"config={quote(j['config'].rel)}", "engine=server"]
-    q += [f"step{L}={s}" for L, s in j["holds"].items()]
-    q += [f"param.{quote(k)}={quote(fmt(v), safe='')}" for k, v in j["params"].items()]
-    q += [f"simulate={j['sweep']}", f"export={j['sweep']}"]
-    return f"{base}?{'&'.join(q)}"
-
-
 def describe(j):
     holds = ", ".join(f"{L}={s}" for L, s in j["holds"].items())
     params = ", ".join(f"{k}={fmt(v)}" for k, v in j["params"].items())
-    return " | ".join(x for x in (f"sweep {j['sweep']}", j["config"].rel, holds, params) if x)
+    return " | ".join(x for x in ("study" if j["study"] else f"sweep {j['sweep']}", j["config"].rel, holds, params) if x)
 
 
 # --------------------------------------------------------------------------------------- server
@@ -271,35 +286,100 @@ def start_server(port):
 
 # ------------------------------------------------------------------------------------- browser
 
-async def run_job(context, base, j, sem, counter, total, timeout_s):
+# Runs in the page, once: window.__batch = { load, sweep, study }. The calculations are sim_core.js,
+# the same code the app itself uses, so a CSV is identical to one exported by hand; only the user
+# interface is left out. Each job works on its own copy of the design.
+BATCH_JS = r"""async ({ timeoutMs }) => {
+  const core = createSimCore(await import('three'));
+  const designs = {};
+  const request = async body => {
+    const r = await fetch('api/field', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || `the server answered ${r.status}`), { fromBackend: true });
+    return j.results;
+  };
+  const between = (v, top) => Math.min(Math.max(0, Math.round(+v || 0)), top);
+
+  // The design with the job's parameter values, and the step of every DOF: the held ones, and the
+  // others at the slider positions saved in the config (as when the app opens it).
+  const prepare = job => {
+    const cfg = core.migrateConfig(structuredClone(designs[job.config]));
+    if (!cfg.fixtures || !cfg.sensors || !cfg.dofs.length) throw new Error('the config is missing fixtures, sensors or dofs');
+    const saved = Array.isArray(cfg.sliderSteps) ? cfg.sliderSteps : [];
+    delete cfg.sliderSteps;
+    const tops = () => core.resolveConfig(cfg, cfg.dofs.map(() => 0), null).state.dofs.map(d => d.steps);
+    const before = tops();
+    for (const [name, text] of Object.entries(job.params)) cfg.params.find(p => p.name === name).value = core.parseRawInput(text);
+    const after = tops();                       // a step count may itself depend on a parameter
+    const steps = after.map((top, i) => {
+      const held = job.holds[core.dofLabel(i)];
+      if (held !== undefined) return between(held, top);
+      const s = between(saved[i], before[i]);
+      return top === before[i] ? s : between(s / before[i] * top, top);
+    });
+    return { cfg, steps };
+  };
+
+  window.__batch = {
+    load: (name, text) => { designs[name] = JSON.parse(text); },
+    sweep: async job => {
+      const { cfg, steps } = prepare(job), i = job.sweep.charCodeAt(0) - 65;
+      const { state, errors } = core.resolveConfig(cfg, steps, null);
+      if (errors.size) throw new Error([...errors].map(([path, msg]) => `${path}: ${msg}`).join('\n'));
+      const why = core.sweepProblem(state, i);
+      if (why) throw new Error(why);
+      return { csv: core.buildCSV(cfg, await core.computeSweep(cfg, i, steps, request, state)) };
+    },
+    study: async job => {
+      const { cfg, steps } = prepare(job);
+      const { errors } = core.checkStudy(cfg, steps);
+      if (errors.size) throw new Error([...errors].map(([path, msg]) => `study ${path}: ${msg}`).join('\n'));
+      let told = Date.now();
+      const res = await core.runStudy(cfg, steps, request, { onProgress: (done, total) => {
+        if (Date.now() - told < 5000) return;
+        told = Date.now();
+        console.info(`[batch] ${job.label}: ${done} of ${total} sweeps`);
+      } });
+      // Summary: how many variants pass, and the best one by the first measurement.
+      const rows = res.rows.length > 1 ? res.rows.slice(1) : res.rows, m = res.measures[0];
+      const good = rows.filter(r => r.values[0] !== null && r.pass !== false);
+      const pool = good.length ? good : rows.filter(r => r.values[0] !== null);
+      const best = pool.length ? pool.reduce((a, b) => ((m.goal === 'max' ? b.values[0] > a.values[0] : b.values[0] < a.values[0]) ? b : a)) : null;
+      const num = v => String(+v.toPrecision(5));
+      return {
+        csv: core.studyCSV(res),
+        summary: [`${rows.length} variant${rows.length === 1 ? '' : 's'}`,
+                  res.measures.some(q => q.limitValue !== null) ? `${rows.filter(r => r.pass).length} pass` : '',
+                  rows.some(r => r.errors.some(Boolean)) ? `${rows.filter(r => r.errors.some(Boolean)).length} with errors (see the CSV)` : '',
+                  best ? `best ${m.name} ${num(best.values[0])}${res.params.length ? ` at ${res.params.map(n => `${n}=${num(best.params[n])}`).join(', ')}` : ''}` : ''
+                 ].filter(Boolean).join('; ')
+      };
+    }
+  };
+}"""
+
+
+async def run_job(page, j, sem, counter, total):
     async with sem:
-        page = await context.new_page()
-        console = []
-        page.on("console", lambda m: console.append(m.text) if m.type in ("warning", "error") else None)
-        status = "failed"
+        payload = {"config": j["config"].rel, "sweep": j["sweep"], "holds": j["holds"], "label": describe(j),
+                   "params": {k: fmt(v) for k, v in j["params"].items()}}
         try:
-            await page.goto(job_url(base, j), wait_until="load")
-            # handleURLParams() sets this after config load, overrides, sweeps and export.
-            await page.wait_for_function("window.__sim_export_ready === true", timeout=timeout_s * 1000)
-            # Read the CSV text directly: in headless mode the download link click of an unattached
-            # element may be blocked by Chromium's user-gesture policy.
-            csv_text = await page.evaluate("w => window.__sim_export?.[w]", j["sweep"])
-            if csv_text:
-                j["dest"].write_text(csv_text, encoding="utf-8")
-                status, msg = "ok", f"saved -> {j['dest'].name}"
-            else:
-                msg = "FAILED: no CSV produced"
+            # Errors come back as text: an exception would carry Playwright's own wrapping.
+            out = await page.evaluate("""([kind, job]) => window.__batch[kind](job).catch(e => ({
+                error: e.name === 'TimeoutError' ? 'no answer in time (see --timeout)' : String(e.message || e) }))""",
+                                      ["study" if j["study"] else "sweep", payload])
         except Exception as exc:
-            msg = f"FAILED: {str(exc).splitlines()[0]}"
-        finally:
-            await page.close()
+            out = {"error": str(exc).splitlines()[0]}
         counter[0] += 1
-        lines = [f"[{counter[0]}/{total}] {describe(j)} ... {msg}"]
-        if status != "ok":
-            lines += [f"      app: {c}".replace("—", "-") for c in console
-                      if "[URL params]" in c or "error" in c.lower()][:6]
-        print("\n".join(lines), flush=True)
-        j["status"] = status
+        head = f"[{counter[0]}/{total}] {describe(j)} ... "
+        if out.get("csv"):
+            j["dest"].write_text(out["csv"], encoding="utf-8")
+            j["status"] = "ok"
+            print(f"{head}saved -> {j['dest'].name}" + (f"\n      {out['summary']}" if out.get("summary") else ""), flush=True)
+        else:
+            j["status"] = "failed"
+            print("\n".join([f"{head}FAILED"] + [f"      {line}" for line in out["error"].splitlines()[:6]]), flush=True)
 
 
 async def run_all(jobs, base, parallel, timeout_s):
@@ -311,12 +391,21 @@ async def run_all(jobs, base, parallel, timeout_s):
     sem, counter = asyncio.Semaphore(parallel), [0]
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-        # bypass_csp: the app's Content-Security-Policy (no 'unsafe-eval') would block Playwright's
-        # own page-side helpers such as wait_for_function. Only this automation browser is affected.
-        context = await browser.new_context(bypass_csp=True)
         try:
-            await asyncio.gather(*(run_job(context, base, j, sem, counter, len(jobs), timeout_s)
-                                   for j in jobs))
+            # bypass_csp: the app's Content-Security-Policy (no 'unsafe-eval') would block some of
+            # Playwright's own helpers. Only this automation browser is affected.
+            page = await (await browser.new_context(bypass_csp=True)).new_page()
+            page.on("console", lambda m: print(f"      {m.text[8:]}", flush=True) if m.text.startswith("[batch] ") else None)
+            try:
+                await page.goto(base, wait_until="domcontentloaded")
+                await page.evaluate(BATCH_JS, {"timeoutMs": timeout_s * 1000})
+            except Exception as exc:
+                raise SystemExit("the app page could not be prepared (it needs internet access for Three.js): "
+                                 + str(exc).splitlines()[0])
+            for cfg in {j["config"].rel: j["config"] for j in jobs}.values():
+                await page.evaluate("([name, text]) => window.__batch.load(name, text)",
+                                    [cfg.rel, cfg.path.read_text(encoding="utf-8")])
+            await asyncio.gather(*(run_job(page, j, sem, counter, len(jobs)) for j in jobs))
         finally:
             await browser.close()
 
@@ -331,7 +420,7 @@ def write_manifest(jobs):
     for j in jobs:
         if j.get("status") == "ok":
             rows[j["dest"].name] = {
-                "file": j["dest"].name, "config": j["config"].rel, "sweep": j["sweep"],
+                "file": j["dest"].name, "config": j["config"].rel, "sweep": "study" if j["study"] else j["sweep"],
                 "held_steps": "; ".join(f"{L}={s}" for L, s in j["holds"].items()),
                 "params": "; ".join(f"{k}={fmt(v)}" for k, v in j["params"].items()),
                 "created": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -349,7 +438,9 @@ def main():
         description="Batch CSV export: config x sweep x held DOF steps x parameter values.",
         epilog="Without CONFIG, the settings at the top of automate_export.py are used.")
     ap.add_argument("configs", nargs="*", metavar="CONFIG", help="config JSON file(s) inside this folder")
-    ap.add_argument("--sweep", default="A", help="DOF letter(s) to sweep, e.g. A or AB (default A)")
+    ap.add_argument("--sweep", help="DOF letter(s) to sweep, e.g. A or AB (default A)")
+    ap.add_argument("--study", action="store_true",
+                    help="run the study saved in each config (Study tab) instead of plain sweeps")
     ap.add_argument("--hold", action="append", default=[], metavar="L=STEPS",
                     help="hold DOF L at each of these steps, e.g. B=0:12 (repeatable; "
                          "unheld DOFs stay at the config's saved slider positions)")
@@ -357,8 +448,8 @@ def main():
                     help="run once per value of this parameter, e.g. gap=6,8,10 (repeatable: "
                          "every combination)")
     ap.add_argument("--out", help=f"output folder (default {OUTPUT_DIR.relative_to(ROOT)})")
-    ap.add_argument("--parallel", type=int, default=PARALLEL_PAGES, help=f"sweeps at a time (default {PARALLEL_PAGES})")
-    ap.add_argument("--timeout", type=int, default=DOWNLOAD_TIMEOUT_S, help=f"seconds per sweep (default {DOWNLOAD_TIMEOUT_S})")
+    ap.add_argument("--parallel", type=int, default=PARALLEL_PAGES, help=f"jobs at a time (default {PARALLEL_PAGES})")
+    ap.add_argument("--timeout", type=int, default=DOWNLOAD_TIMEOUT_S, help=f"seconds per calculation request (default {DOWNLOAD_TIMEOUT_S})")
     ap.add_argument("--port", type=int, help="server port (default: a free one)")
     ap.add_argument("--dry-run", action="store_true", help="list the jobs and checks, run nothing")
     args = ap.parse_args()
@@ -366,8 +457,11 @@ def main():
     if args.out:
         OUTPUT_DIR = (Path.cwd() / args.out).resolve()
 
-    if not args.configs and (args.hold or args.param or args.sweep != "A"):
-        raise SystemExit("--sweep/--hold/--param need at least one CONFIG on the command line")
+    if not args.configs and (args.hold or args.param or args.sweep or args.study):
+        raise SystemExit("--sweep/--study/--hold/--param need at least one CONFIG on the command line")
+    if args.study and args.sweep:
+        raise SystemExit("--study sweeps the DOF chosen in the study: leave --sweep out")
+    args.sweep = args.sweep or "A"
     jobs = jobs_from_args(args) if args.configs else jobs_from_settings()
     if not jobs:
         raise SystemExit("nothing to do (no jobs)")
@@ -403,7 +497,7 @@ def main():
 
     ok = sum(j.get("status") == "ok" for j in jobs)
     manifest = write_manifest(jobs)
-    print(f"\nDone in {time.time() - t0:.0f} s: {ok}/{len(jobs)} CSV file(s) in {OUTPUT_DIR}"
+    print(f"\nDone in {time.time() - t0:.1f} s: {ok}/{len(jobs)} CSV file(s) in {OUTPUT_DIR}"
           f"  (index: {manifest.name})")
     if ok < len(jobs):
         sys.exit(1)
