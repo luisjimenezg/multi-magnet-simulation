@@ -66,7 +66,7 @@ to the old one). Stop the other copy, or use `python server.py --port 8010`.
 ### Publish the web version (Cloudflare Pages)
 
 The web version is static — no server code runs online. [`build_site.py`](build_site.py) copies an
-explicit allow-list into `site/`: `index.html`, `help.html`, `field_core.py`, `field_worker.js`, the pinned
+explicit allow-list into `site/`: `index.html`, `sim_core.js`, `help.html`, `field_core.py`, `field_worker.js`, the pinned
 Magpylib wheel in `vendor/`, `default_config.json`, `demos/*.json`, `_headers`, `LICENSE`,
 `THIRD_PARTY_NOTICES.md`, plus a `404.html`. Nothing else in the repository (local configs,
 exports, notes, tooling) is published.
@@ -700,10 +700,11 @@ The tests cover:
 | 10  | `poleSplit` far-field falls off faster than non-split                  | Falloff exponent: B(50)/B(100) ≈ 8 (dipole) for non-split, ≈ 16 (quadrupole) for split |
 
 ```bash
-python test_backend.py
+python test_backend.py       # physics
+python test_app.py           # the app in a headless browser (needs requirements-automation.txt)
 ```
 
-All 30 checks print `[PASS]` or `[FAIL]` and the script exits non-zero on any failure.
+Every check prints `[PASS]` or `[FAIL]` and each script exits non-zero on any failure.
 
 ---
 

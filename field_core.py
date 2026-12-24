@@ -171,10 +171,13 @@ def compute_field(data):
             raise ValueError(f"magnet {i} ({m.get('shape', 'cylinder')}): {_short_error(e)}") from e
 
     coll = magpy.Collection(*all_srcs)
-    obs = np.asarray([s["position"] for s in sensors], dtype=float)  # (K, 3)
+    # A 3-axis sensor is entered as three sensors at one point: compute each point only once.
+    points = {}                                                      # position -> row in obs
+    at = [points.setdefault(tuple(float(v) for v in s["position"]), len(points)) for s in sensors]
+    obs = np.asarray(list(points), dtype=float)                      # (P, 3) distinct points
 
-    # One source group + path length n + K observers -> field shape (n, K, 3).
-    B = np.reshape(coll.getB(obs), (n, len(sensors), 3))
+    # One source group + path length n + P observers -> field shape (n, P, 3).
+    B = np.reshape(coll.getB(obs), (n, len(obs), 3))
 
     results = []
     for si, s in enumerate(sensors):
@@ -183,7 +186,7 @@ def compute_field(data):
         if norm < 1e-10:
             results.append([0.0] * n)
             continue
-        proj = B[:, si, :] @ (ax / norm)  # (n,)
+        proj = B[:, at[si], :] @ (ax / norm)  # (n,)
         results.append(proj.tolist())
     return results
 

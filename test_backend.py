@@ -16,10 +16,11 @@ checking analytic properties that hold regardless of which library computes the 
   9  poleSplit offsets   top/bottom half-sources positioned at +/-h/4 along local Z
   10 poleSplit far-field far-field is suppressed vs non-split (quadrupole, not dipole)
   11 /api/field       per-step frames == single requests; bad geometry -> 400
+  12 shared points     sensors at one position get the same values as computed one by one
 
 No HTTP server required.
 Usage:
-    python test_backend.py
+    python test_backend.py      (or: python -m pytest test_backend.py)
 """
 
 import math
@@ -30,7 +31,7 @@ import magpylib as magpy
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from server import build_sources
+from server import build_sources, compute_field
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -228,10 +229,30 @@ _bad = _client.post("/api/field", json={"frames": [_req(4), _req(0)]})
 _check("invalid frame -> 400 naming the step", _bad.status_code == 400
        and _bad.get_json()["error"].startswith("step 1:"), f"{_bad.status_code} {_bad.get_json()}")
 
+# ── 12. sensors sharing a position ───────────────────────────────────────────
+# Each distinct point is computed once; every sensor must still get its own axis' value.
+print("\n12. Sensors at the same position -- same values as computed one by one")
+_mags = [dict(_mag("cylinder", "axial", {"diameter": 5, "height": 3}), **_IDENTITY)]
+_multi = [{"position": p, "axis": a} for p, a in [
+    ([4, 1, 6], [1, 0, 0]), ([-3, 2, 5], [0, 0, 1]), ([4, 1, 6], [0, 1, 0]),
+    ([4.0, 1, 6], [0, 0, 1]), ([4, 1, 6], [0, 0, 0]), ([-3, 2, 5], [1, 1, 0])]]
+_together = compute_field({"nSteps": 1, "magnets": _mags, "sensors": _multi})
+_alone = [compute_field({"nSteps": 1, "magnets": _mags, "sensors": [s]})[0] for s in _multi]
+_check("shared positions, mixed order and axes", np.allclose(_together, _alone, rtol=1e-12, atol=1e-12)
+       and abs(_together[0][0]) > 1e-3 and _together[4][0] == 0.0)
+
 # ── summary ───────────────────────────────────────────────────────────────────
 n_pass = sum(1 for _, ok in _results if ok)
 n_fail = sum(1 for _, ok in _results if not ok)
 print(f"\n{n_pass} passed, {n_fail} failed")
 verdict = "PASS" if n_fail == 0 else "FAIL"
 print(f"=> {verdict}")
-sys.exit(0 if n_fail == 0 else 1)
+
+
+def test_backend():
+    """The checks above run on import; this reports them to pytest."""
+    assert not [name for name, ok in _results if not ok]
+
+
+if __name__ == "__main__":
+    sys.exit(0 if n_fail == 0 else 1)
