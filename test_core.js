@@ -198,6 +198,38 @@ export async function runCoreTests(core, THREE, request) {
     near(measure('max(max(S0, 0.5))'), 2); near(measure('min(max(S0, 0.5))'), 0.5);
     near(measure('maxabs(q)', { outputs: [{ name: 'q', expr: '2*S0' }] }), 4);
   });
+  const disturbed = (src, extra = {}, sweep = {}) => {
+    const axes = Array(5).fill([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    const r = core.evalMeasure(design(extra), { ...line, axes, ...sweep }, src);
+    if (r.error) throw new Error(`${src}: ${r.error}`);
+    return r.value;
+  };
+  await test('noise: independent errors add as squares, the worst step counts', () => {
+    near(disturbed('noise(2*S0 - S1, 0.1)'), 0.1 * Math.sqrt(5), 1e-12); near(disturbed('noise(r + 1, 0.1)'), 0);
+    near(disturbed('noise(S0*S0, 0.001)'), 0.004, 1e-6);         // slope 2x, x up to 2
+    near(disturbed('noise(abs(S0), 0.1)'), 0.1, 1e-12); near(disturbed('10*noise(S0, 0)'), 0);
+  });
+  await test('stray: worst direction of an outside field; differences cancel it', () => {
+    near(disturbed('stray(2*S0 - S1, 0.1)'), 0.1 * Math.sqrt(5), 1e-12);
+    const alike = { axes: Array(5).fill([[1, 0, 0], [1, 0, 0], [0, 0, 1]]) };
+    near(disturbed('stray(S0 - S1, 0.1)', {}, alike), 0, 1e-12); near(disturbed('noise(S0 - S1, 0.1)', {}, alike), 0.1 * Math.SQRT2, 1e-12);
+  });
+  await test('noise: through outputs; the calibration is not fitted again', () => {
+    const outputs = [{ name: 'p', expr: 'S0/2', calibrate: { dof: 0, degree: 1 } }, { name: 'e', expr: 'p - dofA' }];
+    near(disturbed('noise(e, 0.1)', { outputs }), 0.1, 1e-9);     // p = 2 * (S0/2) = dofA
+    near(disturbed('stray(e, 0.1)', { outputs }), 0.1, 1e-9);
+  });
+  await test('noise: an unwrapped angle does not jump by 360 degrees', () => {
+    const turn = { results: [170, 175, 180, 185, 190].map(a => a * Math.PI / 180).reduce((r, a) => { r[0].push(Math.cos(a)); r[1].push(Math.sin(a)); return r; }, [[], [], [0, 0, 0, 0, 0]]) };
+    const outputs = [{ name: 'a', expr: 'atan2(S1, S0)', unwrap: true }];
+    near(disturbed('noise(a, 0.001)', { outputs }, turn), 0.001 * 180 / Math.PI, 1e-6);
+  });
+  await test('noise: mistakes are explained; a real sweep knows its sensor axes', async () => {
+    measureFails('noise(S0)', 'takes 2 arguments'); measureFails('noise(S0, 0-1)', '0 or more');
+    measureFails('noise(sqrt(S2), 0.1)', 'with the disturbance'); measureFails('noise(span(S0), 0.1)', "can't be used inside");
+    const cfg = design(), sweep = await core.computeSweep(cfg, 0, [0], request);
+    near(core.evalMeasure(cfg, sweep, 'stray(hx + hy, 0.2)').value, 0.2 * Math.SQRT2, 1e-12);
+  });
   await test('measurements: polynomial fits', () => {
     near(measure('fiterror(S0, S1, 3)'), 0, 1e-12); near(measure('oddfiterror(S0, S1, 3)'), 0, 1e-12);
     near([1, 3].map(k => measure(`oddfitcoef(S0, S1, 3, ${k})`)), [0.5, 1], 1e-12);

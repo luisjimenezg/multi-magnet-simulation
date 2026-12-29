@@ -4072,6 +4072,8 @@
       { label: 'Range of a signal',                   name: 'range',  goal: 'max', limit: '', expr: s => `span(${s})` },
       { label: 'Always rising or falling (1 = yes)',  name: 'monotonic', goal: 'max', limit: 1, expr: s => `monotonic(${s})` },
       { label: 'Weakest slope',                       name: 'slope',  goal: 'max', limit: '', expr: s => `minslope(${s})` },
+      { label: 'Error from sensor noise (0.05 mT)',   name: 'noise',  goal: 'min', limit: '', expr: s => `noise(${s}, 0.05)` },
+      { label: 'Error from an outside field (0.5 mT)', name: 'stray', goal: 'min', limit: '', expr: s => `stray(${s}, 0.5)` },
       { label: 'Largest value',                       name: 'peak',   goal: 'max', limit: '', expr: s => `max(${s})` }
     ];
 

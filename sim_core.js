@@ -284,7 +284,7 @@ function createSimCore(THREE) {
     return toks;
   }
 
-  const STEPS = Symbol('steps');     // scope[STEPS] = { scopes, xs }: the sweep a measurement runs over
+  const STEPS = Symbol('steps');     // scope[STEPS] = { scopes, xs, disturb }: the sweep a measurement runs over
 
   function _compileExpr(src, measures = null) {
     // Grammar: add := mul (('+'|'-') mul)* ; mul := unary (('*'|'/') unary)* ;
@@ -383,12 +383,20 @@ function createSimCore(THREE) {
       expect(')');
       if (args.length !== def.args.length) throw new Error(`${name}() takes ${def.args.length} argument${def.args.length === 1 ? '' : 's'}`);
       return s => {
-        const { scopes, xs } = s[STEPS];
+        const { scopes, xs, disturb } = s[STEPS];
+        const perStepValues = (a, at, when = '') => {
+          const v = at.map(a), gaps = v.filter(x => !Number.isFinite(x)).length;
+          if (gaps) throw new Error(`undefined at ${gaps} of ${v.length} steps${when}`);
+          return v;
+        };
         const vals = args.map((a, i) => {
           if (def.args[i] === 'c') return a(scopes[0]);
-          const v = scopes.map(a), gaps = v.filter(x => !Number.isFinite(x)).length;
-          if (gaps) throw new Error(`undefined at ${gaps} of ${v.length} steps`);
-          return v;
+          const v = perStepValues(a, scopes);
+          if (def.args[i] !== 'd') return v;
+          return (kind, mT) => {
+            if (!(mT >= 0)) throw new Error(`${name}(): the field must be 0 or more (mT)`);
+            return disturb(kind, mT).map(pair => pair.map(at => perStepValues(a, at, ' with the disturbance').map((x, k) => x - v[k])));
+          };
         });
         return def.f(...vals, xs);
       };
@@ -754,7 +762,7 @@ function createSimCore(THREE) {
   function buildSweep(cfg, dofIndex, fixedSteps, prev = null) {
     // The /api/field request for sweeping DOF `dofIndex` of the raw config `cfg` across steps
     // 0..dof.steps, holding every other DOF at the step given in `fixedSteps` (one per DOF).
-    // -> { body, n, xs, paramScopes, dofHeld, dofIndex, errors }: xs = DOF values,
+    // -> { body, n, xs, paramScopes, axes, dofHeld, dofIndex, errors }: xs = DOF values,
     // paramScopes[i] = parameter values at step i (output expressions may use them), errors =
     // the config's expression errors at the held steps. `prev`: see resolveTree.
     //
@@ -771,14 +779,17 @@ function createSimCore(THREE) {
     // exposed to output formulas as dofA, dofB, …
     const dofHeld = base.dofs.map((d, k) => (k === dofIndex ? null : dofValueAt(d, steps[k] ?? 0)));
 
-    let body, paramScopes;
+    let body, paramScopes, axes;       // axes[i] = every sensor's unit axis at step i
+    const unitAxes = st => st.sensors.map(({ axis: a }) => { const n = Math.hypot(a.x, a.y, a.z) || 1; return [a.x / n, a.y / n, a.z / n]; });
     if (dof.type === 'parameter') {
       const frames = [];
       paramScopes = [];
+      axes = [];
       for (let i = 0; i < n; i++) {
         steps[dofIndex] = i;
         const st = resolveConfig(cfg, steps, prev).state;
         paramScopes.push(st.params);
+        axes.push(unitAxes(st));
         const entries = magnetEntries(st);
         entries.forEach(({ fi, m, payload }) => {
           const pose = magnetWorldPose(fi, m, steps, st);
@@ -800,14 +811,15 @@ function createSimCore(THREE) {
       }
       body = { nSteps: n, magnets: entries.map(e => e.payload), sensors: sensorPayload(base) };
       paramScopes = new Array(n).fill(base.params);
+      axes = new Array(n).fill(unitAxes(base));
     }
 
-    return { body, n, xs, paramScopes, dofHeld, dofIndex, errors };
+    return { body, n, xs, paramScopes, axes, dofHeld, dofIndex, errors };
   }
 
   async function computeSweep(cfg, dofIndex, fixedSteps, request, prev = null) {
     // A complete sweep: builds it, has `request(body)` compute the field, and returns
-    // { n, xs, results, paramScopes, dofHeld, dofIndex }, results[s] = Float64Array per sensor.
+    // { n, xs, results, paramScopes, axes, dofHeld, dofIndex }, results[s] = Float64Array per sensor.
     const { body, errors, ...sweep } = buildSweep(cfg, dofIndex, fixedSteps, prev);
     sweep.results = (await request(body)).map(arr => Float64Array.from(arr));
     return sweep;
@@ -940,9 +952,12 @@ function createSimCore(THREE) {
     return out;
   }
 
-  function sweepScopes(cfg, sweep) {
+  function sweepScopes(cfg, sweep, normal = null) {
     // Computes every output of a finished sweep. -> { scopes (per step: name -> value of sensors,
     // parameters, DOFs and outputs), result(i) = output i's { values, error, fit (if calibrated) } }.
+    // `normal` = sweepScopes() of the undisturbed sweep, when this one has disturbed readings: each
+    // calibration then keeps the curve fitted without the disturbance (a device isn't recalibrated
+    // for it), and unwrapped angles stay next to their undisturbed value.
 
     // Outputs are computed in dependency order (outputPlan), all of them, so
     // an output may use another one that is not shown in this sweep; the value it sees is the
@@ -959,7 +974,7 @@ function createSimCore(THREE) {
       });
       return scope;
     });
-    const computed = new Map();   // output index -> { values, error }
+    const computed = new Map();   // output index -> { values, raw (before calibration), error }
     const evalOne = index => {
       const o = cfg.outputs[index];
       const c = compileExpr(o.expr ?? '');
@@ -974,8 +989,11 @@ function createSimCore(THREE) {
         else { vals[i] = r.value; any = true; }
       }
       if (!any) return { values: null, error: firstErr };
-      const done = o.unwrap ? unwrapDeg(vals) : vals;
-      return o.calibrate ? calibrated(o.calibrate, Array.from(done), scopes, sweep) : { values: done, error: null };
+      const was = normal && normal.result(index);
+      const done = !o.unwrap ? vals : was?.raw ? vals.map((v, i) => v + 360 * Math.round((was.raw[i] - v) / 360)) : unwrapDeg(vals);
+      if (!o.calibrate) return { values: done, raw: done, error: null };
+      const cal = was?.fit ? { ...o.calibrate, frozen: was.fit.terms } : o.calibrate;
+      return { raw: done, ...calibrated(cal, Array.from(done), scopes, sweep) };
     };
     plan.order.forEach(index => {
       const res = evalOne(index);
@@ -1010,6 +1028,23 @@ function createSimCore(THREE) {
     // Per output: null (not calibrated) or { fit, error } for this sweep.
     const { result } = sweepScopes(cfg, sweep);
     return cfg.outputs.map((o, i) => { const { fit = null, error } = result(i); return o.calibrate ? { fit, error } : null; });
+  }
+
+  function disturber(cfg, sweep, normal) {
+    // -> (kind, mT) => [[scopes with +, scopes with -], …], one pair per independent disturbance:
+    // 'noise' = each sensor on its own is off by mT; 'stray' = a uniform outside field of mT along
+    // the world X, Y and Z axes, which each sensor sees through its own axis.
+    const done = new Map();
+    return (kind, mT) => {
+      const key = `${kind} ${mT}`;
+      if (done.has(key)) return done.get(key);
+      const shifts = kind === 'noise' ? sweep.results.map((_, k) => si => (si === k ? mT : 0))
+        : [0, 1, 2].map(k => (si, i) => mT * sweep.axes[i][si][k]);
+      const pairs = shifts.map(shift => [1, -1].map(sign => sweepScopes(cfg,
+        { ...sweep, results: sweep.results.map((arr, si) => arr.map((v, i) => v + sign * shift(si, i))) }, normal).scopes));
+      done.set(key, pairs);
+      return pairs;
+    };
   }
 
   function evalOutputs(cfg, sweep) {
@@ -1052,7 +1087,8 @@ function createSimCore(THREE) {
   // the functions below, whose arguments are evaluated at every step: maxabs(theta - dofA).
   // `args`: s = a formula with one value per step, c = a single number. f gets those (arrays for s)
   // and xs, the swept DOF's values. min / max count here only with ONE argument; min(a, b) stays the
-  // ordinary function.
+  // ordinary function. d = a formula to be evaluated again with disturbed readings: f gets
+  // changes(kind, mT) -> [[change with +, change with -] per disturbance], each one value per step.
   const diffs = v => Array.from({ length: v.length - 1 }, (_, i) => v[i + 1] - v[i]);
   const least = v => v.reduce((a, b) => Math.min(a, b));
   const most  = v => v.reduce((a, b) => Math.max(a, b));
@@ -1068,11 +1104,22 @@ function createSimCore(THREE) {
     monotonic:   { args: 's',    f: v => { const d = diffs(v); return +(d.every(x => x > 0) || d.every(x => x < 0)); } },
     minslope:    { args: 's',    f: (v, xs) => { const dx = diffs(xs); return least(diffs(v).map((d, i) => Math.abs(d / dx[i]))); } },
     at:          { args: 'sc',   f: (v, x, xs) => valueAt(v, x, xs) },
+    noise:       { args: 'dc',   f: (changes, mT) => worstChange(changes('noise', mT)) },
+    stray:       { args: 'dc',   f: (changes, mT) => worstChange(changes('stray', mT)) },
     fiterror:    { args: 'ssc',  f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, false)).residuals) },
     oddfiterror: { args: 'ssc',  f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, true)).residuals) },
     fitcoef:     { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, false) },
     oddfitcoef:  { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, true) }
   };
+
+  function worstChange(pairs) {
+    // The disturbances combined at each step as a root sum of squares; the worst step counts. For
+    // independent noise that is the RMS error; for the X, Y and Z parts of an outside field, the
+    // error for its worst direction. Averaging + and - also catches formulas like abs(S0) at 0.
+    if (!pairs.length) return 0;
+    const worst = most(pairs[0][0].map((_, i) => Math.sqrt(pairs.reduce((sum, [p, m]) => sum + (p[i] * p[i] + m[i] * m[i]) / 2, 0))));
+    return worst < 1e-10 ? 0 : worst;       // rounding residue of an effect that cancels
+  }
 
   function valueAt(v, x, xs) {
     // Value of a per-step signal where the swept DOF is x, interpolated between steps.
@@ -1174,7 +1221,8 @@ function createSimCore(THREE) {
       if (r && !r.values) return { error: `output '${v}': ${r.error}` };
     }
     const scope = Object.create(sweep.paramScopes[0] || null);
-    scope[STEPS] = { scopes: prepared.scopes, xs: Array.from(sweep.xs) };
+    prepared.disturb ??= disturber(cfg, sweep, prepared);      // shared by all measurements of a sweep
+    scope[STEPS] = { scopes: prepared.scopes, xs: Array.from(sweep.xs), disturb: prepared.disturb };
     try {
       const value = c.fn(scope);
       return Number.isFinite(value) ? { value } : { error: 'result is not a finite number' };

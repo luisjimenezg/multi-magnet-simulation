@@ -342,8 +342,9 @@ values and reduces each sweep to a few numbers, e.g. "largest readout error for 
 - **Vary**: parameters and values: `6, 8, 10`, `8:12` (step 1) or `8:12:0.5`.
 - **Sweep**: the DOF to sweep, and optionally another DOF across which the worst result is kept.
 - **Measure**: formulas giving one number per sweep, with an optional pass/fail limit. Functions:
-  `min max maxabs mean rms span monotonic minslope at`, plus `fiterror(x, y, n)`,
-  `oddfiterror(x, y, n)`, `fitcoef(x, y, n, k)` and `oddfitcoef(x, y, n, k)` for polynomial fits, which
+  `min max maxabs mean rms span monotonic minslope at`, `noise(x, mT)` and `stray(x, mT)` (error of
+  x from sensor noise / a uniform outside field), plus `fiterror(x, y, n)`, `oddfiterror(x, y, n)`,
+  `fitcoef(x, y, n, k)` and `oddfitcoef(x, y, n, k)` for polynomial fits, which
   are redone for every variant.
 
 Results are a sortable table, a line plot or heatmap, and a CSV. **Use** puts a variant into the design.

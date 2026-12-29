@@ -429,6 +429,10 @@ Around them you can calculate as usual, for example <code>span(psi) / 80</code>.
     <tr><td><code>monotonic(x)</code></td><td>1 if it always rises or always falls, otherwise 0</td></tr>
     <tr><td><code>minslope(x)</code></td><td>flattest slope between two steps, per mm or degree</td></tr>
     <tr><td><code>at(x, 5)</code></td><td>value where the swept DOF is 5</td></tr>
+    <tr><td><code>noise(x, 0.05)</code></td><td>error of x when every sensor has its own random error of
+        0.05 mT (RMS), at the worst step</td></tr>
+    <tr><td><code>stray(x, 0.5)</code></td><td>error of x caused by a uniform outside field of 0.5 mT in its
+        worst direction, at the worst step</td></tr>
     <tr><td><code>fiterror(x, y, 3)</code></td><td>largest error left after fitting y with a polynomial of
         degree 3 in x</td></tr>
     <tr><td><code>oddfiterror(x, y, 3)</code></td><td>the same with odd powers only: a1·x + a3·x³</td></tr>
@@ -440,6 +444,20 @@ Around them you can calculate as usual, for example <code>span(psi) / 80</code>.
 design <em>could</em> be calibrated, while an error computed with fixed factors shows how well the
 present calibration suits it. With one value inside, <code>min</code> and <code>max</code> work over the
 sweep; with several, <code>max(a, b)</code> is the ordinary function.</p>
+
+<h4>How robust is a reading?</h4>
+<p><code>noise</code> and <code>stray</code> change the sensor readings slightly and follow the effect through all
+your formulas, so the result is in the unit of x: degrees for an angle, mm for a position.
+<code>noise(theta, 0.05)</code> of 0.3 means the angle typically scatters by 0.3° (occasionally up to three
+times that). Take the first number from the sensor's data sheet: its RMS noise in mT.</p>
+<ul>
+  <li>A calibration keeps the curve it had without the disturbance, as in a real device.</li>
+  <li>Differences between sensors with the same axis direction cancel a uniform outside field. A magnet or
+      steel part close by is not uniform, so <code>stray</code> doesn't fully cover it.</li>
+  <li>For an angle that passes ±180°, tick <em>unwrap °</em> on the output; otherwise the jump counts as an
+      error.</li>
+  <li>For mechanical tolerances, freeze the calibration and vary the dimension instead.</li>
+</ul>
 
 <h3>Results</h3>
 <ul>
