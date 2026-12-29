@@ -139,6 +139,36 @@ export async function runCoreTests(core, THREE, request) {
     if (!o[1].error.includes('circular')) throw new Error(o[1].error);
   });
   await test('outputs: unwrap removes 360 degree jumps', () => near([...core.unwrapDeg([170, -175, -160, 175])], [170, 185, 200, 175]));
+  // S0 = -2..2 while dofA = -3..5, so dofA = 2*S0 + 1; S1 goes down and up again; S2 is constant.
+  const five = (outputs, over = {}) => core.outputFits(design({ outputs }),
+    { n: 5, xs: [-3, -1, 1, 3, 5], dofIndex: 0, dofHeld: [null], paramScopes: Array(5).fill(scope({ r: 10, half: 5 })),
+      results: [[-2, -1, 0, 1, 2], [4, 1, 0, 1, 4], [0, 0, 0, 0, 0]], ...over });
+  const cal = extra => ({ dof: 0, degree: 1, odd: false, ...extra });
+  await test('calibration: the fitted curve gives the DOF position', () => {
+    const [r] = five([{ name: 'p', expr: 'S0', calibrate: cal() }]);
+    near(r.fit.terms.flat(), [0, 1, 1, 2], 1e-12); near(r.fit.maxError, 0, 1e-12); same(r.fit.reversed, false);
+    const [odd] = five([{ name: 'p', expr: 'S0', calibrate: cal({ odd: true }) }]);
+    near(odd.fit.terms.flat(), [1, 2], 1e-12); near(odd.fit.maxError, 1, 1e-12);        // no constant term
+    same(five([{ name: 'p', expr: 'S1', calibrate: cal() }])[0].fit.reversed, true);
+  });
+  await test('calibration: used by other outputs; frozen coefficients stay', () => {
+    const outputs = [{ name: 'err', expr: 'p - dofA' }, { name: 'p', expr: 'S0', calibrate: cal({ frozen: [[0, 0], [1, 2]] }) }];
+    const cfg = design({ outputs }), sweep = { ...fake, results: [[0, 1, 2], [0, 0, 0], [0, 0, 0]], xs: [0, 2, 4] };
+    near([...core.evalOutputs(cfg, sweep)[0].values], [0, 0, 0]);
+    near([...core.evalOutputs(cfg, { ...sweep, xs: [1, 3, 5] })[0].values], [-1, -1, -1]);
+  });
+  await test('calibration: other sweeps need frozen coefficients; a constant signal is explained', () => {
+    const outputs = [{ name: 'p', expr: 'S0', calibrate: cal() }];
+    if (!five(outputs, { dofIndex: 1, dofHeld: [7, null] })[0].error.includes('frozen')) throw new Error('should ask to freeze');
+    if (!five([{ name: 'p', expr: 'S2', calibrate: cal() }])[0].error.includes('not enough different values')) throw new Error('constant signal');
+  });
+  await test('calibration: repaired on load, follows a removed DOF', () => {
+    const load = c => design({ outputs: [{ name: 'p', expr: 'S0', calibrate: c }] }).outputs[0].calibrate;
+    same(load({ dof: 4 }) === undefined && load('x') === undefined, true);
+    same(load({ dof: 0, degree: 50, frozen: [['a', 1]] }), { dof: 0, degree: 3, odd: false, frozen: null });
+    const o = dof => { const x = { expr: 'dofC', dofs: [0, 1, 2], calibrate: cal({ dof }) }; core.outputWithoutDof(x, 1); return [x.expr, x.dofs, x.calibrate?.dof ?? 'none']; };
+    same([o(2), o(1), o(0)], [['dofB', [0, 1], 1], ['dofB', [0, 1], 'none'], ['dofB', [0, 1], 0]]);
+  });
   await test('CSV: columns and values', () => {
     const lines = core.buildCSV(design({ outputs: [{ name: 'q', expr: '1/hx' }] }), fake).split('\n');
     same(lines[0], 'step_index,phys_value,sensor_0_hx_mT,sensor_1_hy_mT,sensor_2_hz_mT,out_q');

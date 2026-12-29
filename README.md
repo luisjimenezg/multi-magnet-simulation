@@ -296,7 +296,13 @@ example a differential signal `S0 - S1`, a magnitude `hypot(hx, hy)` or an angle
 | `unit`           | Shown in the legend and on the right-hand axis                                      |
 | `yaxis`          | `left` = the mT axis shared with the sensors; `right` = a secondary axis           |
 | `unwrap`         | Removes ±360° jumps, so an `atan2` angle plots as one continuous line              |
+| `calibrate`      | Optional: `{dof, degree, odd, frozen}` turns the output into a position estimate (see below) |
 | `dofs`           | Which DOF sweeps show / export this output (indices; ticked as **Show in sweeps**) |
+
+**Calibration** (*Calibrate to DOF …* on an output) fits a polynomial from the formula's value to the DOF's
+real position after each sweep of that DOF. The output becomes the estimated position, and its
+coefficients and largest error are shown under it. **Freeze** keeps the coefficients, to see how the error
+grows when the design changes.
 
 Outputs are dashed lines. They are computed from the finished sweep, so editing a formula, a name,
 or the sweep selection redraws the plots **without** re-running the simulation. A step where the

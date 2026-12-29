@@ -641,6 +641,13 @@
     #sidebar .output-opts select { width: auto; flex: 1; margin: 0; }
     .output-opts label { display: flex; align-items: center; gap: 0.3rem; margin: 0; white-space: nowrap; }
     .output-opts input { margin: 0; }
+    #sidebar .output-cal { flex-wrap: wrap; margin-top: 0.35rem; }
+    #sidebar .output-cal select:first-of-type { flex: 1 1 100%; }
+    .cal-result { font-size: 0.72rem; color: var(--app-muted); margin-top: 0.3rem; overflow-wrap: anywhere; user-select: text; }
+    .cal-result:empty { display: none; }
+    .cal-result b { color: var(--app-text); font-weight: 500; }
+    .cal-result .warn { color: var(--app-warn); }
+    #sidebar .output-cal button { width: auto; margin: 0; padding: 0.15rem 0.6rem; font-size: 0.72rem; }
     .hint { font-size: 0.68rem; color: var(--pico-muted-color); margin: 0.2rem 0; line-height: 1.35; }
     .hint code, .expr-help code { font-size: 0.68rem; padding: 0 0.2rem; }
     #sidebar details.expr-help { margin-top: 0.4rem; padding: 0.25rem 0.4rem; }
@@ -1224,6 +1231,7 @@
 
     // Replaced by later sections to react to config edits
     let configChangeCallback = () => {};
+    let lastSweeps = [];         // last sweep per DOF index; emptied by every change of the design
     function notifyConfigChange() { recompute(); configChangeCallback(state); draftChanged(); }
 
     // ---- Unsaved work: per-tab draft + "unsaved changes" ----
@@ -2171,6 +2179,46 @@
       });
     }
 
+    function calibrationRow(o, i) {
+      const c = o.calibrate, off = c?.frozen ? 'disabled' : '';
+      const names = ['', 'straight line', 'quadratic', 'cubic'];
+      return `<div class="output-opts output-cal">
+          <select data-cal-dof="${i}" ${off} title="Turn this output into an estimate of a DOF's position, with a curve fitted to its sweep">
+            <option value="">No calibration</option>
+            ${config.dofs.map((d, k) => `<option value="${k}" ${c?.dof === k ? 'selected' : ''}>Calibrate to DOF ${dofLabel(k)}${d.name ? ` · ${escHtml(d.name)}` : ''}</option>`).join('')}
+          </select>
+          ${!c ? '' : `<select data-cal-degree="${i}" ${off} title="Curve">
+              ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<option value="${n}" ${c.degree === n ? 'selected' : ''}>${names[n] || `degree ${n}`}</option>`).join('')}</select>
+            <label title="Use only x, x³, x⁵…: for a signal that is symmetric around 0"><input type="checkbox" data-cal-odd="${i}" ${c.odd ? 'checked' : ''} ${off}>odd powers</label>
+            <button type="button" class="outline" data-cal-freeze="${i}" title="${c.frozen ? 'Fit the curve again in every sweep' : 'Keep these coefficients, to see how the error changes with the design'}">${c.frozen ? 'Unfreeze' : 'Freeze'}</button>`}
+        </div>
+        ${c ? `<div class="cal-result" id="cal-result-${i}"></div>` : ''}`;
+    }
+
+    function updateCalibrationResults() {
+      // The fitted curve and its error under each calibrated output (from the last sweep of its DOF).
+      const cache = {};
+      config.outputs.forEach((o, i) => {
+        const el = document.getElementById(`cal-result-${i}`), c = o.calibrate;
+        if (!el || !c) return;
+        const sweep = lastSweeps[c.dof];
+        const r = sweep ? (cache[c.dof] ??= core.outputFits(config, sweep))[i] : null;
+        const terms = c.frozen || r?.fit?.terms;
+        const curve = (terms || []).map(([p, k], n) => {
+          const size = String(+Math.abs(k).toPrecision(6)), x = p === 0 ? '' : p === 1 ? '·x' : `·x${'⁰¹²³⁴⁵⁶⁷⁸⁹'[p] ?? `^${p}`}`;
+          return `${n ? (k < 0 ? ' − ' : ' + ') : (k < 0 ? '−' : '')}${size}${x}`;
+        }).join('');
+        const parts = [];
+        if (curve) parts.push(`${c.frozen ? 'Frozen: ' : ''}<b>${curve}</b>`);
+        if (r?.fit) parts.push(`largest error <b>${+r.fit.maxError.toPrecision(3)}${escHtml(dofUnit(state.dofs[c.dof]))}</b>`);
+        else parts.push(r?.error ? `<span class="warn">${escHtml(r.error)}</span>` : `Simulate DOF ${dofLabel(c.dof)} to ${c.frozen ? 'see the error' : 'fit the curve'}`);
+        if (r?.fit?.reversed) parts.push('<span class="warn">the formula turns back during the sweep, so some positions can’t be told apart</span>');
+        el.innerHTML = parts.join('<br>');
+        const btn = document.querySelector(`[data-cal-freeze="${i}"]`);
+        if (btn) btn.disabled = !c.frozen && !r?.fit;
+      });
+    }
+
     function buildOutputsSection() {
       const body = config.outputs.length
         ? config.outputs.map((o, i) => `<div class="item-card">
@@ -2197,6 +2245,7 @@
               </select>
               <label title="Remove ±360° jumps, e.g. from atan2"><input type="checkbox" data-path="outputs.${i}.unwrap" ${o.unwrap ? 'checked' : ''}>unwrap °</label>
             </div>
+            ${calibrationRow(o, i)}
           </div>`).join('')
         : '<p class="empty-msg">No outputs. An output is a formula of sensor values, DOF values (dofA…), parameters and other outputs (e.g. S0 - S1), plotted and exported with every sweep. See Expression syntax in Parameters.</p>';
       return `<details id="det-outputs" open>
@@ -2386,10 +2435,7 @@
           config.dofs.splice(k, 1);
           plotHistory.splice(k, 1);
           // Keep each output's sweep list valid: drop k, shift higher indices down.
-          config.outputs.forEach(o => {
-            o.dofs = o.dofs.filter(j => j !== k).map(j => (j > k ? j - 1 : j));
-            o.expr = renumberDofRefs(o.expr, k);
-          });
+          config.outputs.forEach(o => core.outputWithoutDof(o, k));
           if (config.study) config.study = core.studyWithoutDof(config.study, k);
           pendingSliderSteps = steps;
           renderSidebar();
@@ -2470,6 +2516,26 @@
           list.sort((a, b) => a - b);
           notifyCosmeticChange();
         });
+      });
+
+      const editCalibration = (attr, event, change) => sidebar.querySelectorAll(`[${attr}]`).forEach(el => {
+        el.addEventListener(event, () => {
+          const i = +el.getAttribute(attr);
+          change(config.outputs[i], el, i);
+          renderSidebar();
+          notifyCosmeticChange();                 // computed from the finished sweep, like the formula
+        });
+      });
+      editCalibration('data-cal-dof', 'change', (o, el) => {
+        if (el.value === '') delete o.calibrate;
+        else o.calibrate = { degree: 3, odd: false, ...o.calibrate, dof: +el.value, frozen: null };
+      });
+      editCalibration('data-cal-degree', 'change', (o, el) => { o.calibrate.degree = +el.value; });
+      editCalibration('data-cal-odd', 'change', (o, el) => { o.calibrate.odd = el.checked; });
+      editCalibration('data-cal-freeze', 'click', (o, el, i) => {
+        const sweep = lastSweeps[o.calibrate.dof];
+        if (o.calibrate.frozen) o.calibrate.frozen = null;
+        else if (sweep) o.calibrate.frozen = core.outputFits(config, sweep)[i]?.fit?.terms ?? null;
       });
 
       sidebar.querySelectorAll('[data-output-axis]').forEach(sel => {
@@ -2593,6 +2659,7 @@
           + (() => { const o = usableOutputNames().names.filter(Boolean); return o.length ? `; outputs ${escHtml(o.join(', '))}` : ''; })()
           + '. Trig in degrees.';
       }
+      updateCalibrationResults();
     }
 
 
@@ -3836,7 +3903,6 @@
     renderDynamicControls();
     rebuildScene();
 
-    let lastSweeps = [];   // last sweep per DOF index
     // Bumped on every config change. A sweep that resolves after the config changed belongs to a
     // configuration that no longer exists (its DOF may even be gone), so its result is dropped.
     let configGeneration = 0;
@@ -3855,6 +3921,7 @@
       if (h.persist) { if (h.live) h.ghosts = [...h.ghosts, h.live].slice(-MAX_GHOSTS); }
       else h.ghosts = [];
       drawPlot(dofIndex, sweep);
+      updateCalibrationResults();
       document.getElementById(`export-${dofIndex}`).disabled = false;
       updatePlotStatus(dofIndex);
       return sweep;

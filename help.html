@@ -329,6 +329,30 @@ parameters <code>a1</code> and <code>a3</code>:</p>
       repeat a parameter, sensor or another output name (otherwise it turns amber).</li>
 </ul>
 
+<h3>Calibration: from a signal to a position</h3>
+<p>Many signals follow the position but not in proportion. <strong>Calibrate to DOF A</strong> turns an
+output into an estimate of that DOF's position: after each sweep of the DOF, the app fits the curve that
+best maps the formula to the real position. The output then shows the estimate, and its coefficients
+and largest error appear under it (x is the formula's own value).</p>
+<table>
+  <thead><tr><th>name</th><th>expression</th><th>calibrate to</th></tr></thead>
+  <tbody>
+    <tr><td><code>psi</code></td><td><code>atan2(SB_X - SA_X, SB_Y - SA_Y)</code></td><td>none</td></tr>
+    <tr><td><code>theta</code></td><td><code>psi</code></td><td>DOF A, cubic, odd powers</td></tr>
+    <tr><td><code>error</code></td><td><code>theta - dofA</code></td><td>none</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>Curve</strong>: use the simplest one that is accurate enough. High degrees can swing between
+      or beyond the simulated positions.</li>
+  <li><strong>Odd powers</strong>: only x, x³, x⁵… for a signal symmetric around zero.</li>
+  <li><strong>Freeze</strong> keeps the present coefficients. The curve is otherwise fitted again in every
+      sweep, which can look too good: a real device is calibrated once. Freeze it, then change a gap or
+      a tilt to see how the error grows. A frozen output also works in the sweeps of other DOFs.</li>
+</ul>
+<p>In a <a href="#help-study">study</a>, <code>maxabs(error)</code> is then the error of each variant after
+calibrating it, or with the frozen coefficients if you froze them.</p>
+
 <h3>Options</h3>
 <ul>
   <li><strong>Show in sweeps</strong> — the DOF sweeps the output appears in. Untick where it isn't

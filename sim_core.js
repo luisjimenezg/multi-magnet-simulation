@@ -127,7 +127,27 @@ function createSimCore(THREE) {
     // outputs in other units (angles, ratios). unwrap: remove ±360° jumps (atan2 outputs).
     // dofs: indices of the DOF sweeps this output is shown in / exported with — a formula is
     // often only meaningful for one motion (e.g. an angle for the rotation sweep).
+    // Optional `calibrate` (absent = none): see normalizeCalibration.
     return { name, expr, unit: '', yaxis: 'left', unwrap: false, dofs };
+  }
+
+  function normalizeCalibration(c, nDofs) {
+    // { dof, degree, odd, frozen }: turn the output into an estimate of DOF `dof` with a polynomial
+    // fitted to each sweep of that DOF, or (frozen = [[power, coefficient], …]) with fixed
+    // coefficients in any sweep. -> repaired object, or null if there is no usable one.
+    if (!c || typeof c !== 'object' || !Number.isInteger(c.dof) || c.dof < 0 || c.dof >= nDofs) return null;
+    const ok = Array.isArray(c.frozen) && c.frozen.length
+      && c.frozen.every(t => Array.isArray(t) && Number.isInteger(t[0]) && t[0] >= 0 && Number.isFinite(t[1]));
+    return { dof: c.dof, degree: Number.isInteger(c.degree) && c.degree >= 1 && c.degree <= 9 ? c.degree : 3,
+             odd: !!c.odd, frozen: ok ? c.frozen : null };
+  }
+
+  function outputWithoutDof(o, k) {
+    // Updates output `o` in place after DOF k was removed (later DOFs move down one letter).
+    o.dofs = o.dofs.filter(j => j !== k).map(j => (j > k ? j - 1 : j));
+    o.expr = renumberDofRefs(o.expr, k);
+    if (o.calibrate && o.calibrate.dof === k) delete o.calibrate;
+    else if (o.calibrate && o.calibrate.dof > k) o.calibrate.dof--;
   }
 
   function migrateConfig(loaded) {
@@ -175,6 +195,10 @@ function createSimCore(THREE) {
     const allDofs = loaded.dofs.map((_, k) => k);
     loaded.outputs = (Array.isArray(loaded.outputs) ? loaded.outputs : []).map((o, i) => {
       const out = Object.assign(defaultOutput(`out${i}`, ''), o);
+      if (out.calibrate !== undefined) {
+        out.calibrate = normalizeCalibration(out.calibrate, allDofs.length);
+        if (!out.calibrate) delete out.calibrate;
+      }
       out.dofs = Array.isArray(o.dofs) ? o.dofs.filter(k => k >= 0 && k < allDofs.length) : allDofs.slice();
       return out;
     });
@@ -918,11 +942,11 @@ function createSimCore(THREE) {
 
   function sweepScopes(cfg, sweep) {
     // Computes every output of a finished sweep. -> { scopes (per step: name -> value of sensors,
-    // parameters, DOFs and outputs), result(i) = output i's { values, error } }.
+    // parameters, DOFs and outputs), result(i) = output i's { values, error, fit (if calibrated) } }.
 
     // Outputs are computed in dependency order (outputPlan), all of them, so
     // an output may use another one that is not shown in this sweep; the value it sees is the
-    // other output's final one (after unwrap).
+    // other output's final one (after unwrap and calibration).
     const { names } = usableSensorNames(cfg);
     const outNames = usableOutputNames(cfg).names;
     const plan = outputPlan(cfg);
@@ -950,7 +974,8 @@ function createSimCore(THREE) {
         else { vals[i] = r.value; any = true; }
       }
       if (!any) return { values: null, error: firstErr };
-      return { values: o.unwrap ? unwrapDeg(vals) : vals, error: null };
+      const done = o.unwrap ? unwrapDeg(vals) : vals;
+      return o.calibrate ? calibrated(o.calibrate, Array.from(done), scopes, sweep) : { values: done, error: null };
     };
     plan.order.forEach(index => {
       const res = evalOne(index);
@@ -959,6 +984,32 @@ function createSimCore(THREE) {
     });
     const result = i => computed.get(i) || { values: null, error: plan.errors.get(`outputs.${i}.expr`) || 'not evaluated' };
     return { scopes, result };
+  }
+
+  function calibrated(cal, x, scopes, sweep) {
+    // Output values x -> { values: polynomial(x), error, fit: { terms: [[power, coefficient]],
+    // maxError (against the real DOF position), reversed (x turns back: no curve can fix that) } }.
+    const letter = dofLabel(cal.dof), target = scopes.map(s => s[`dof${letter}`]);
+    let terms = cal.frozen;
+    const ok = x.map((_, i) => i).filter(i => Number.isFinite(x[i]));
+    if (!terms) {
+      if (sweep.dofIndex !== cal.dof) return { values: null, error: `calibrated to DOF ${letter}: only available in its sweep, unless the calibration is frozen` };
+      try {
+        const pows = powers(cal.degree, cal.odd), { coefs } = polyFit(ok.map(i => x[i]), ok.map(i => target[i]), pows);
+        terms = pows.map((p, k) => [p, coefs[k]]);
+      } catch (err) { return { values: null, error: `calibration: ${err.message}` }; }
+    }
+    const values = Float64Array.from(x, v => terms.reduce((sum, [p, c]) => sum + c * Math.pow(v, p), 0));
+    const d = diffs(ok.map(i => x[i]));
+    return { values, error: null, fit: {
+      terms, maxError: maxAbs(ok.map(i => values[i] - target[i])),
+      reversed: sweep.dofIndex === cal.dof && !(d.every(v => v > 0) || d.every(v => v < 0)) } };
+  }
+
+  function outputFits(cfg, sweep) {
+    // Per output: null (not calibrated) or { fit, error } for this sweep.
+    const { result } = sweepScopes(cfg, sweep);
+    return cfg.outputs.map((o, i) => { const { fit = null, error } = result(i); return o.calibrate ? { fit, error } : null; });
   }
 
   function evalOutputs(cfg, sweep) {
@@ -1344,7 +1395,7 @@ function createSimCore(THREE) {
     renumberSensorRefs, renumberDofRefs,
     magnetOrientationQuat, magLocalDir, magnetLocalToFixture, dofValueAt, dofOffsetMatrix, dofFrameMatrix, fixtureWorldMatrix,
     magnetWorldPose, buildSweep, computeSweep, sweepProblem,
-    usableSensorNames, usableOutputNames, outputPlan, outputProblems, unwrapDeg, evalOutputs, buildCSV,
+    usableSensorNames, usableOutputNames, outputPlan, outputProblems, unwrapDeg, evalOutputs, outputFits, outputWithoutDof, buildCSV,
     defaultStudy, defaultMeasure, studyWithoutDof, expandValues, measureProblem, evalMeasure, checkStudy, withParams, runStudy, studyCSV
   };
 }
