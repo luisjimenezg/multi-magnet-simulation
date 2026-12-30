@@ -3477,14 +3477,53 @@
       });
     }
 
+    // Guide materials are kept, one per look. Disposing the last one of a kind also drops its GPU
+    // program, which then had to be compiled again on every slider step.
+    const guideMaterials = new Map();
+    function guideMaterial(kind, color, opacity = 0.95, dash = 1) {
+      const key = `${kind} ${color} ${opacity}`;
+      if (!guideMaterials.has(key)) {
+        const look = { color, opacity, transparent: true, depthTest: false };
+        guideMaterials.set(key, kind === 'dashed' ? new THREE.LineDashedMaterial(look)
+          : kind === 'line' ? new THREE.LineBasicMaterial(look)
+          : kind === 'dot' ? new THREE.SpriteMaterial({ ...look, map: getDotTexture(), sizeAttenuation: false })
+          : new THREE.MeshBasicMaterial(look));
+      }
+      const m = guideMaterials.get(key);
+      if (kind === 'dashed') { m.dashSize = dash; m.gapSize = dash * 0.7; }
+      return m;
+    }
+    function getDotTexture() {
+      if (!dotTexture) {
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const x = c.getContext('2d');
+        x.fillStyle = '#fff'; x.beginPath(); x.arc(32, 32, 26, 0, Math.PI * 2); x.fill();
+        dotTexture = new THREE.CanvasTexture(c);
+      }
+      return dotTexture;
+    }
+    async function warmUpGuides() {
+      // The first use of each kind of material compiles a GPU program, a visible hitch on the first
+      // touch of a slider. So compile them once the page has settled, in the background where the
+      // browser can, and draw each one time, too small to be seen.
+      const g = new THREE.Group(), col = themeColors().guide;
+      const line = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]);
+      g.add(new THREE.Line(line, guideMaterial('line', col)), new THREE.Line(line, guideMaterial('dashed', col)).computeLineDistances(),
+            new THREE.Sprite(guideMaterial('dot', col)), new THREE.Mesh(fieldHead, guideMaterial('cone', col)),
+            new THREE.Mesh(fieldHead, fieldMaterial(sensorColor(0), true)), new THREE.Mesh(fieldHead, fieldMaterial(sensorColor(0), false)));
+      g.traverse(o => { o.frustumCulled = false; });
+      g.scale.setScalar(1e-6);
+      try { await renderer.compileAsync(g, camera, scene); } catch { /* compiled on first use instead */ }
+      scene.add(g);
+      requestRender();
+      requestAnimationFrame(() => requestAnimationFrame(() => { scene.remove(g); line.dispose(); }));
+    }
+
     function updateGuides() {
       if (!scene) return;
       if (guideGroup) {
         scene.remove(guideGroup);
-        guideGroup.traverse(o => {
-          if (o.geometry) o.geometry.dispose();
-          if (o.material) o.material.dispose();
-        });
+        guideGroup.traverse(o => { if (o.geometry && !o.isSprite) o.geometry.dispose(); });   // three shares one sprite geometry
       }
       guideGroup = new THREE.Group();
       scene.add(guideGroup);
@@ -3514,28 +3553,19 @@
       const dash = sz * 0.035;
 
       const add = o => { o.renderOrder = 1000; guideGroup.add(o); return o; };
-      const lineMat = (dashed, color = col, opacity = 0.95) => dashed
-        ? new THREE.LineDashedMaterial({ color, dashSize: dash, gapSize: dash * 0.7, transparent: true, opacity, depthTest: false })
-        : new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
+      const lineMat = (dashed, color = col, opacity) => guideMaterial(dashed ? 'dashed' : 'line', color, opacity, dash);
       const polyline = (pts, dashed = true, color = col, opacity) => {
         const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat(dashed, color, opacity));
         if (dashed) l.computeLineDistances();
         return add(l);
       };
-      if (!dotTexture) {
-        const c = document.createElement('canvas'); c.width = c.height = 64;
-        const x = c.getContext('2d');
-        x.fillStyle = '#fff'; x.beginPath(); x.arc(32, 32, 26, 0, Math.PI * 2); x.fill();
-        dotTexture = new THREE.CanvasTexture(c);
-      }
       const dot = (p, color = col, size = 0.022) => {
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture, color, depthTest: false, sizeAttenuation: false, transparent: true }));
+        const sp = new THREE.Sprite(guideMaterial('dot', color));
         sp.position.copy(p); sp.scale.set(size, size, 1);
         return add(sp);
       };
       const cone = (tip, dir, len, color = col) => {
-        const m = new THREE.Mesh(new THREE.ConeGeometry(len * 0.32, len, 14),
-                                 new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false }));
+        const m = new THREE.Mesh(new THREE.ConeGeometry(len * 0.32, len, 14), guideMaterial('cone', color));
         m.quaternion.setFromUnitVectors(new V(0, 1, 0), dir.clone().normalize());
         m.position.copy(tip).addScaledVector(dir.clone().normalize(), -len / 2);
         return add(m);
@@ -4226,6 +4256,7 @@
     initThreeScene();
     renderDynamicControls();
     rebuildScene();
+    setTimeout(warmUpGuides, 300);
 
     // Bumped on every config change. A sweep that resolves after the config changed belongs to a
     // configuration that no longer exists (its DOF may even be gone), so its result is dropped.
