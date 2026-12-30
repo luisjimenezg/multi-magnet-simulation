@@ -315,6 +315,15 @@ export async function runCoreTests(core, THREE, request) {
     cfg.study.vary[0].param = 'r';
     if (!core.checkStudy(cfg, [0]).errors.get('vary.0.param').includes('DOF A')) throw new Error('r is set by DOF A');
   });
+  await test('the field at one position equals the sweep there', async () => {
+    const par = { type: 'parameter', param: 'r', from: 6, to: 10, steps: 4 };
+    const cfg = design({ dofs: [{ ...rot, steps: 6 }, par] });
+    for (const [dof, at] of [[0, [5, 3]], [1, [2, 1]]]) {
+      const sweep = await core.computeSweep(cfg, dof, at, request), point = await core.computePoint(cfg, at, request);
+      same(point.length, sweep.results.length);
+      sweep.results.forEach((r, si) => near(point[si], r[at[dof]], 1e-9));
+    }
+  });
   await test('study: cancelling keeps the finished rows; a lost engine stops it', async () => {
     let n = 0;
     const res = await core.runStudy(study({ vary: [{ param: 'r', values: '6:10:0.01' }] }), [0], request, { cancelled: () => n++ >= 3 });

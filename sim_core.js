@@ -828,6 +828,17 @@ function createSimCore(THREE) {
     return sweep;
   }
 
+  async function computePoint(cfg, steps, request, prev = null) {
+    // The reading of every sensor (mT) with each DOF at the step given in `steps`: the same numbers
+    // a sweep has there, without sweeping. -> Float64Array, one value per sensor.
+    const st = resolveConfig(cfg, steps, prev).state;
+    const magnets = magnetEntries(st).map(({ fi, m, payload }) => {
+      const pose = magnetWorldPose(fi, m, steps, st);
+      return { ...payload, position: [pose.position], orientation: [pose.quaternion] };
+    });
+    return Float64Array.from(await request({ nSteps: 1, magnets, sensors: sensorPayload(st) }), r => r[0]);
+  }
+
   function sweepProblem(st, i) {
     // Why DOF i of the resolved config `st` can't be swept meaningfully (null => it can).
     // Expression errors are the caller's business (resolveConfig returns them).
@@ -1576,7 +1587,7 @@ function createSimCore(THREE) {
     normalizeExprText, tokenizeExpr, compileExpr, evalExpr, PLAIN_NUMBER, parseRawInput, nameProblem, resolveParams, getAtPath, resolveConfig, fmtNum,
     renumberSensorRefs, renumberDofRefs,
     magnetOrientationQuat, magLocalDir, magnetLocalToFixture, dofValueAt, dofOffsetMatrix, dofFrameMatrix, fixtureWorldMatrix,
-    magnetWorldPose, buildSweep, computeSweep, sweepProblem,
+    magnetWorldPose, buildSweep, computeSweep, computePoint, sweepProblem,
     usableSensorNames, usableOutputNames, outputPlan, outputProblems, unwrapDeg, evalOutputs, outputFits, outputWithoutDof, buildCSV,
     defaultStudy, defaultMeasure, studyWithoutDof, expandValues, EXPR_FUNCS, MEASURE_FUNCS, measureCalls, measureProblem, explainMeasure, evalMeasure, checkStudy, withParams, runStudy, studyCSV
   };

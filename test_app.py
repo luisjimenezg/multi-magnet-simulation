@@ -4,14 +4,15 @@ Tests of the app in a real (headless) browser:
   1. test_core.js: formulas, migration, poses, sweeps and outputs of sim_core.js.
   2. The page itself: every demo loads and sweeps, and the main editing actions work, with no
      JavaScript error anywhere.
-  3. automate_export.py: gives the app's own CSV, and runs saved studies.
+  3. The slider position in the plots and the field arrows on the sensors.
+  4. automate_export.py: gives the app's own CSV, and runs saved studies.
 
 Starts its own server.py on a free port. Needs internet access (Three.js, Plotly and Pico CSS come
 from a CDN) and the automation packages:
     pip install -r requirements-automation.txt
     playwright install chromium
 Usage:
-    python test_app.py [page | automation]      one part only, e.g. to run both at the same time
+    python test_app.py [page | position | automation]      one part only, e.g. to run them at the same time
 """
 
 import json
@@ -135,6 +136,68 @@ def test_page(browser, base):
     check("no JavaScript errors", not errors, "; ".join(errors[:3]))
 
 
+def test_position(browser, base):
+    print("\nSlider position")
+    errors = []
+    page = browser.new_context(bypass_csp=True, viewport={"width": 1500, "height": 900}).new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{base}/index.html?config=demos/demo1_differential_button.json&engine=server&simulate=A&stepA=4", wait_until="load")
+    page.wait_for_function(READY, timeout=60_000)
+    plot = page.locator("#plot-0")
+    slider = lambda i=0: int(page.locator(f"#slider-{i}").input_value())
+    curves = page.evaluate("document.getElementById('plot-0').data.length")
+
+    def shown():       # the numbers at the legend entries, and the curves' values at the slider
+        return page.evaluate('''() => { const el = document.getElementById('plot-0'), s = +document.getElementById('slider-0').value;
+            return [[...el.querySelectorAll('.cursor-value')].map(v => +v.textContent.replace('\u2212', '-')), el.data.map(t => t.y[s])]; }''')
+
+    def matches():
+        texts, values = shown()
+        return len(texts) == len(values) == curves and all(abs(a - b) <= 0.051 for a, b in zip(texts, values))
+
+    check("every curve has a dot and its value", plot.locator(".plot-cursor circle").count() == curves and matches(), shown())
+    grip = plot.locator(".plot-cursor rect").bounding_box()
+    x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] * 0.9
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 60, y, steps=4)
+    page.mouse.up()
+    dragged = slider()
+    check("dragging the line moves the slider, and the values follow", dragged > 4 and matches(), dragged)
+    area = plot.locator(".nsewdrag").first.bounding_box()
+    at = (area["x"] + area["width"] - 3, area["y"] + area["height"] * 0.9)
+    page.wait_for_timeout(600)
+    page.mouse.click(*at)
+    last = int(page.locator("#slider-0").get_attribute("max"))
+    check("a click in the plot moves it there", slider() >= last - 1, slider())
+    page.wait_for_timeout(600)
+    page.mouse.dblclick(area["x"] + 5, at[1])
+    page.wait_for_timeout(400)
+    check("a double click (reset zoom) leaves it where it was", slider() >= last - 1, slider())
+    page.locator("#slider-1").press("ArrowRight")
+    check("moving another DOF hides the values and says why", plot.locator(".plot-cursor.moved").count() == 1
+          and plot.locator(".plot-cursor circle, .cursor-value").count() == 0 and page.locator("#status-0").inner_text().startswith("B moved"),
+          page.locator("#status-0").inner_text())
+    page.locator("#slider-1").press("ArrowLeft")
+    check("moving it back restores them", matches() and "steps" in page.locator("#status-0").inner_text(),
+          f"{page.locator('#status-0').inner_text()} {shown()}")
+
+    sent = []
+    page.on("request", lambda r: r.url.endswith("/api/field") and sent.append(r.url))
+    page.locator("#slider-0").press("ArrowLeft")
+    page.wait_for_timeout(300)
+    swept = len(sent)
+    page.locator("#slider-1").press("ArrowRight")
+    page.wait_for_timeout(300)
+    check("the field is calculated only where no sweep has it", swept == 0 and len(sent) >= 1, f"{swept}, {len(sent)}")
+    page.click("#field-toggle")
+    sent.clear()
+    page.locator("#slider-1").press("ArrowRight")
+    page.wait_for_timeout(300)
+    check("and not at all when the arrows are off", not sent, len(sent))
+    check("no JavaScript errors", not errors, "; ".join(errors[:3]))
+
+
 def test_automation(browser, base):
     print("\nautomate_export.py")
     demo = "demos/demo1_differential_button.json"
@@ -172,7 +235,7 @@ def test_automation(browser, base):
 
 
 def main():
-    parts = sys.argv[1:] or ['page', 'automation']
+    parts = sys.argv[1:] or ['page', 'position', 'automation']
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -184,6 +247,7 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
             if 'page' in parts: test_page(browser, f"http://127.0.0.1:{port}")
+            if 'position' in parts: test_position(browser, f"http://127.0.0.1:{port}")
             if 'automation' in parts: test_automation(browser, f"http://127.0.0.1:{port}")
             browser.close()
     finally:

@@ -92,6 +92,13 @@ axes.</p>
   <li><strong>3D view (top right)</strong> — magnets are drawn red (north) and blue (south); sensors are
       an amber arrow (sensitive axis) with a ring in the sensor's colour. Drag to orbit, right-drag to pan, scroll to zoom.
       Hover a magnet or sensor to see its name.</li>
+  <li><strong>Field at the sensors</strong> — each sensor also shows what it measures, along its
+      sensitive axis and in the colour of its curve. The solid arrow is the field at the current slider
+      positions; it points backwards when the reading is negative. The translucent arrow is the range over
+      the sweeps you have run. All sensors share one scale (the largest value known for this design has
+      full length), so a short arrow means a weak signal. The thin grey arrow is the sensitive axis. Hover
+      a sensor to read its value. <strong>field at sensors</strong>, at the top right of the 3D view,
+      switches this off.</li>
   <li><strong>Guides</strong> — while you edit a position, axis or direction in the sidebar, the 3D view
       shows what it refers to, in violet, dashed and visible through the magnets: a fixture's origin
       and its X/Y/Z axes; a magnet's outline, centre, rotation axis and angle, or its magnetization
@@ -373,6 +380,11 @@ in the plot and an empty CSV cell.</p>
   <li><strong>Simulate X</strong> — sweeps DOF X (see <a href="#help-dofs">How a sweep works</a>). It
       is disabled, with the reason shown next to it, while something blocks it: an expression error, no
       magnets or sensors, an empty range, a DOF that drives no fixture…</li>
+  <li><strong>Slider position</strong> — the vertical line marks where the slider is, with a dot on each
+      curve and the values next to the legend (narrow panels leave the values out). Drag the line, or
+      click in the plot, to move the slider and the 3D view with it. A sweep holds the other DOFs still, so
+      if you move one of them the curves no longer match the 3D view: the line turns dashed and the
+      values disappear until you simulate again or move it back.</li>
   <li><strong>Outdated</strong> — after a change the plot dims instead of disappearing, and Export is
       disabled until you simulate again (the numbers would no longer match the design).</li>
   <li><strong>persistence</strong> — keeps earlier results as faded lines behind the new one (up to 8),
