@@ -291,7 +291,7 @@ function createSimCore(THREE) {
     //          unary := ('-'|'+') unary | pow ; pow := primary ('^' unary)? ;
     //          primary := number | name | func '(' args ')' | '(' add ')'
     // so -2^2 = -4 and 2^-1 = 0.5, as in maths.
-    // `measures` (MEASURE_FUNCS) also allows functions over a whole sweep: see compileMeasure.
+    // `measures` (measureDef) also allows functions over a whole sweep: see compileMeasure.
     const toks = tokenizeExpr(src);
     if (!toks.length) throw new Error('empty expression');
     let p = 0;
@@ -335,9 +335,9 @@ function createSimCore(THREE) {
         p++;
         if (isOp('(')) {
           p++;
-          const whole = measures && Object.hasOwn(measures, t.v) ? measureCall(t.v, measures[t.v]) : null;
+          const whole = measures && measures(t.v) ? measureCall(t.v, measures(t.v)) : null;
           if (whole) return whole;
-          if (!Object.hasOwn(EXPR_FUNCS, t.v)) throw new Error(`unknown function '${t.v}'`);
+          if (!Object.hasOwn(EXPR_FUNCS, t.v)) throw new Error(unknownFunction(t.v, !!measures));
           const fn = EXPR_FUNCS[t.v];
           const args = [];
           if (!isOp(')')) { args.push(add()); while (isOp(',')) { p++; args.push(add()); } }
@@ -370,16 +370,19 @@ function createSimCore(THREE) {
         if (ordinary) return null;
         throw new Error(`${name}() can't be used inside another measurement`);
       }
-      const start = p, args = [];
+      if (ordinary) {                    // several arguments, e.g. max(mean(a), mean(b))
+        let depth = 1;
+        for (let q = p; q < toks.length && depth; q++) {
+          const v = toks[q].t === 'op' ? toks[q].v : '';
+          if (v === ',' && depth === 1) return null;
+          depth += (v === '(') - (v === ')');
+        }
+      }
+      const args = [];
       perStep = true;
-      const before = new Set(stepVars);
       try {
         if (!isOp(')')) { args.push(add()); while (isOp(',')) { p++; args.push(add()); } }
       } finally { perStep = false; }
-      if (ordinary && args.length !== 1) {
-        p = start; stepVars.clear(); before.forEach(v => stepVars.add(v));
-        return null;
-      }
       expect(')');
       if (args.length !== def.args.length) throw new Error(`${name}() takes ${def.args.length} argument${def.args.length === 1 ? '' : 's'}`);
       return s => {
@@ -1094,23 +1097,142 @@ function createSimCore(THREE) {
   const most  = v => v.reduce((a, b) => Math.max(a, b));
   const maxAbs = v => most(v.map(Math.abs));
   const rmsOf  = v => Math.sqrt(v.reduce((a, b) => a + b * b, 0) / v.length);
+  const slopes = (v, xs) => { const dx = diffs(xs); return diffs(v).map((d, i) => Math.abs(d / dx[i])); };
+  const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
+  // Besides `args` and `f`, each entry documents itself: the Study tab's add form, explanations and
+  // function list are made from it (help.html repeats it; test_app.py checks that it is complete).
+  // sig = how to write it; group, title = its place in the lists; says(…arguments as text) = what it
+  // gives; read = how to judge the number; goal, limit = the usual ones; unit = 'x' (that of the first
+  // argument), 'y', 'pos' (the swept DOF's), 'x/pos' or ''; numbers = [label, starting value] per c.
   const MEASURE_FUNCS = {
-    min:         { args: 's',    f: least },
-    max:         { args: 's',    f: most },
-    maxabs:      { args: 's',    f: maxAbs },
-    mean:        { args: 's',    f: v => v.reduce((a, b) => a + b, 0) / v.length },
-    rms:         { args: 's',    f: rmsOf },
-    span:        { args: 's',    f: v => most(v) - least(v) },
-    monotonic:   { args: 's',    f: v => { const d = diffs(v); return +(d.every(x => x > 0) || d.every(x => x < 0)); } },
-    minslope:    { args: 's',    f: (v, xs) => { const dx = diffs(xs); return least(diffs(v).map((d, i) => Math.abs(d / dx[i]))); } },
-    at:          { args: 'sc',   f: (v, x, xs) => valueAt(v, x, xs) },
-    noise:       { args: 'dc',   f: (changes, mT) => worstChange(changes('noise', mT)) },
-    stray:       { args: 'dc',   f: (changes, mT) => worstChange(changes('stray', mT)) },
-    fiterror:    { args: 'ssc',  f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, false)).residuals) },
-    oddfiterror: { args: 'ssc',  f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, true)).residuals) },
-    fitcoef:     { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, false) },
-    oddfitcoef:  { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, true) }
+    mean: { args: 's', f: mean, group: 'Values', sig: 'mean(x)', title: 'Average', goal: 'none', unit: 'x',
+      says: x => `Average of ${x} over the sweep` },
+    min: { args: 's', f: least, group: 'Values', sig: 'min(x)', title: 'Smallest value', goal: 'max', unit: 'x',
+      says: x => `Smallest value of ${x} in the sweep`, read: 'For a signal strength, this is its weakest point.' },
+    max: { args: 's', f: most, group: 'Values', sig: 'max(x)', title: 'Largest value', goal: 'max', unit: 'x',
+      says: x => `Largest value of ${x} in the sweep` },
+    maxabs: { args: 's', f: maxAbs, group: 'Values', sig: 'maxabs(x)', title: 'Largest size, ignoring the sign', goal: 'min', unit: 'x',
+      says: x => `Largest size of ${x} in the sweep, positive or negative`, read: 'For an error, this is the worst case and 0 is perfect.' },
+    span: { args: 's', f: v => most(v) - least(v), group: 'Values', sig: 'span(x)', title: 'Range (largest minus smallest)', goal: 'max', unit: 'x',
+      says: x => `How much ${x} changes in total: largest minus smallest` },
+    rms: { args: 's', f: rmsOf, group: 'Values', sig: 'rms(x)', title: 'Typical size (RMS)', goal: 'min', unit: 'x',
+      says: x => `Typical size of ${x} over the sweep (root mean square)`, read: 'Less affected by one bad position than the largest size.' },
+    std: { args: 's', f: v => { const m = mean(v); return rmsOf(v.map(x => x - m)); }, group: 'Values', sig: 'std(x)', title: 'Variation around the average', goal: 'min', unit: 'x',
+      says: x => `Typical distance of ${x} from its own average (standard deviation)`, read: '0 means it stays constant.' },
+    monotonic: { args: 's', f: v => { const d = diffs(v); return +(d.every(x => x > 0) || d.every(x => x < 0)); }, group: 'Shape', sig: 'monotonic(x)', title: 'Always rises or always falls (1 = yes)', goal: 'max', limit: 1, unit: '',
+      says: x => `1 if ${x} always rises or always falls, otherwise 0`, read: '1 means every reading belongs to a single position. With a limit of 1, variants that turn back fail.' },
+    minslope: { args: 's', f: (v, xs) => least(slopes(v, xs)), group: 'Shape', sig: 'minslope(x)', title: 'Flattest slope', goal: 'max', unit: 'x/pos',
+      says: x => `Slope of ${x} where it is flattest`, read: 'Low means small movements are hard to detect there.' },
+    maxslope: { args: 's', f: (v, xs) => most(slopes(v, xs)), group: 'Shape', sig: 'maxslope(x)', title: 'Steepest slope', goal: 'max', unit: 'x/pos',
+      says: x => `Slope of ${x} where it is steepest` },
+    at: { args: 'sc', f: (v, x, xs) => valueAt(v, x, xs), group: 'Positions', sig: 'at(x, position)', title: 'Value at one position', goal: 'none', unit: 'x', numbers: [['position', 'middle']],
+      says: (x, p) => `Value of ${x} where the swept DOF is at ${p}` },
+    crossing: { args: 'sc', f: (v, level, xs) => crossingOf(v, level, xs), group: 'Positions', sig: 'crossing(x, level)', title: 'Position where it reaches a level', goal: 'none', unit: 'pos', numbers: [['level', 0]],
+      says: (x, l) => `First position in the sweep where ${x} reaches ${l}`, read: 'Useful for a switching point. A variant that never reaches the level gets no value.' },
+    posmin: { args: 's', f: (v, xs) => xs[v.indexOf(least(v))], group: 'Positions', sig: 'posmin(x)', title: 'Position of the smallest value', goal: 'none', unit: 'pos',
+      says: x => `Position where ${x} is smallest`, read: 'Only as exact as the steps of the sweep.' },
+    posmax: { args: 's', f: (v, xs) => xs[v.indexOf(most(v))], group: 'Positions', sig: 'posmax(x)', title: 'Position of the largest value', goal: 'none', unit: 'pos',
+      says: x => `Position where ${x} is largest`, read: 'Only as exact as the steps of the sweep.' },
+    noise: { args: 'dc', f: (changes, mT) => worstChange(changes('noise', mT)), group: 'Robustness', sig: 'noise(x, mT)', title: 'Error caused by sensor noise', goal: 'min', unit: 'x', numbers: [['sensor noise (mT RMS)', 0.05]],
+      says: (x, n) => `How much ${x} typically scatters with random noise of ${n} mT on every sensor, at the worst position`,
+      read: 'Single readings can be off by about three times this. Take the mT value from the sensor’s data sheet.' },
+    stray: { args: 'dc', f: (changes, mT) => worstChange(changes('stray', mT)), group: 'Robustness', sig: 'stray(x, mT)', title: 'Error caused by an outside field', goal: 'min', unit: 'x', numbers: [['outside field (mT)', 0.5]],
+      says: (x, n) => `How much ${x} shifts in a uniform outside field of ${n} mT, for the worst direction and position`,
+      read: '0 means the formula cancels it, as differences between parallel sensors do. The field of a magnet close by is not uniform, so it can still disturb.' },
+    fiterror: { args: 'ssc', f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, false)).residuals), group: 'Accuracy', sig: 'fiterror(x, y, degree)', title: 'Error left after a calibration curve', goal: 'min', unit: 'y', numbers: [['degree', 3]],
+      says: (x, y, n) => `Largest error left when ${y} is calculated from ${x} with the best curve of degree ${n}`, read: 'The curve is fitted again for every variant, so this shows how well each one could be calibrated.' },
+    oddfiterror: { args: 'ssc', f: (x, y, n) => maxAbs(polyFit(x, y, powers(n, true)).residuals), group: 'Accuracy', sig: 'oddfiterror(x, y, degree)', title: 'Error left after a symmetric curve', goal: 'min', unit: 'y', numbers: [['degree', 3]],
+      says: (x, y, n) => `Largest error left when ${y} is calculated from ${x} with the best curve of degree ${n} that has only odd powers`, read: 'For signals that behave the same on both sides of zero.' },
+    fitcoef: { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, false), group: 'Accuracy', sig: 'fitcoef(x, y, degree, power)', title: 'One factor of a calibration curve', goal: 'none', unit: '', numbers: [['degree', 3], ['power', 1]],
+      says: (x, y, n, k) => `Factor of x^${k} in the best curve of degree ${n} that gives ${y} from ${x}` },
+    oddfitcoef: { args: 'sscc', f: (x, y, n, k) => fitCoef(x, y, n, k, true), group: 'Accuracy', sig: 'oddfitcoef(x, y, degree, power)', title: 'One factor of a symmetric curve', goal: 'none', unit: '', numbers: [['degree', 3], ['power', 1]],
+      says: (x, y, n, k) => `Factor of x^${k} in the best curve of degree ${n} with only odd powers that gives ${y} from ${x}` }
   };
+  // Other names people try, accepted as the same function.
+  const MEASURE_ALIASES = { average: 'mean', avg: 'mean', stdev: 'std', stddev: 'std', range: 'span', maximum: 'max', minimum: 'min' };
+  const measureName = name => (Object.hasOwn(MEASURE_ALIASES, name) ? MEASURE_ALIASES[name] : name);
+  const measureDef = name => (Object.hasOwn(MEASURE_FUNCS, measureName(name)) ? MEASURE_FUNCS[measureName(name)] : null);
+
+  function unknownFunction(name, inMeasure) {
+    // The message for a function that doesn't exist here, with what was probably meant.
+    const low = name.toLowerCase();
+    if (!inMeasure && measureDef(low)) return `${name}() works on a whole sweep: use it in a measurement in the Study tab`;
+    const known = [...Object.keys(EXPR_FUNCS), ...(inMeasure ? [...Object.keys(MEASURE_FUNCS), ...Object.keys(MEASURE_ALIASES)] : [])];
+    const near = known.map(k => [editDistance(low, k), k]).sort((a, b) => a[0] - b[0])[0];
+    return `unknown function '${name}'${near[0] <= (low.length > 4 ? 2 : 1) ? `: did you mean ${near[1]}()?` : ''}`;
+  }
+  function editDistance(a, b) {
+    let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]));
+      row = next;
+    }
+    return row[b.length];
+  }
+
+  function measureCalls(src) {
+    // The measurement functions in a (valid) formula -> [{ name, args: [text], whole }]; whole = it
+    // is the entire formula.
+    const text = String(src), toks = tokenizeExpr(text), calls = [];
+    for (let i = 0; i + 1 < toks.length; i++) {
+      if (toks[i].t !== 'id' || toks[i + 1].v !== '(' || !measureDef(toks[i].v)) continue;
+      const name = measureName(toks[i].v), args = [];
+      let depth = 0, from = toks[i + 1].e, j = i + 1;
+      for (; j < toks.length; j++) {
+        const { t, v, s, e } = toks[j];
+        if (t !== 'op') continue;
+        if (v === '(') depth++;
+        else if (v === ')' && --depth === 0) { args.push(text.slice(from, s).trim()); break; }
+        else if (v === ',' && depth === 1) { args.push(text.slice(from, s).trim()); from = e; }
+      }
+      if (args.length !== MEASURE_FUNCS[name].args.length) continue;     // max(a, b): the ordinary function
+      calls.push({ name, args, whole: i === 0 && j === toks.length - 1 });
+      i = j;
+    }
+    return calls;
+  }
+
+  const posUnit = d => (!d || d.type === 'parameter' ? '' : d.type.includes('rotation') ? '°' : 'mm');
+  function unitOf(cfg, src) {
+    // Unit of a formula that only adds and subtracts signals of one unit; '' when it isn't clear.
+    let toks;
+    try { toks = tokenizeExpr(src); } catch { return ''; }
+    if (toks.some(t => t.t === 'op' && !'+-()'.includes(t.v))) return '';
+    const sensors = usableSensorNames(cfg).names, outs = usableOutputNames(cfg).names;
+    const units = toks.filter(t => t.t === 'id').map(({ v }) => {
+      const out = outs.indexOf(v), dof = /^dof([A-Z])$/.exec(v);
+      const u = out >= 0 ? cfg.outputs[out].unit || '' : dof ? posUnit(cfg.dofs[dof[1].charCodeAt(0) - 65])
+        : /^S\d+$/.test(v) || sensors.includes(v) ? 'mT' : '';
+      return /^deg(rees?)?$/i.test(u) ? '°' : u;
+    });
+    return new Set(units).size === 1 ? units[0] : '';
+  }
+
+  function explainMeasure(cfg, dofIndex, src) {
+    // What a measurement formula means on this design -> null if it has a problem, else { calls:
+    // [{ name, says (formulas in `backticks`), read, still }], unit, uses: [{ name, expr, calibrated }] }. still = the names in
+    // a call that only uses values that stay the same during a sweep; uses = the outputs in it.
+    if (measureProblem(cfg, dofIndex, src)) return null;
+    const moving = perStepNames(cfg, dofIndex), calls = measureCalls(src);
+    const outs = usableOutputNames(cfg).names, uses = [];
+    const info = calls.map(({ name, args }) => {
+      const def = MEASURE_FUNCS[name];
+      const names = [...new Set(args.flatMap((a, i) => (def.args[i] === 'c' ? [] : [...compileExpr(a).vars])))];
+      names.forEach(n => {
+        const o = cfg.outputs[outs.indexOf(n)];
+        if (o && !uses.some(u => u.name === n)) uses.push({ name: n, expr: o.expr, calibrated: o.calibrate ? `DOF ${dofLabel(o.calibrate.dof)}` : null });
+      });
+      return { name, says: def.says(...args.map(x => (PLAIN_NUMBER.test(x) ? x : `\`${x}\``))), read: def.read || '', still: names.some(n => moving.has(n)) ? null : names };
+    });
+    let unit = '';
+    if (calls.length === 1 && calls[0].whole) {
+      const { name, args } = calls[0], kind = MEASURE_FUNCS[name].unit;
+      const x = unitOf(cfg, args[0]), pos = posUnit(cfg.dofs[dofIndex]);
+      unit = kind === 'x' ? x : kind === 'y' ? unitOf(cfg, args[1]) : kind === 'pos' ? pos : kind === 'x/pos' && x && pos ? `${x}/${pos}` : '';
+    }
+    return { calls: info, unit, uses };
+  }
 
   function worstChange(pairs) {
     // The disturbances combined at each step as a root sum of squares; the worst step counts. For
@@ -1128,6 +1250,16 @@ function createSimCore(THREE) {
       if (t >= -1e-9 && t <= 1 + 1e-9) return v[i] + t * (v[i + 1] - v[i]);
     }
     throw new Error(`at(): ${fmtNum(x)} is outside the sweep (${fmtNum(xs[0])} to ${fmtNum(xs[xs.length - 1])})`);
+  }
+
+  function crossingOf(v, level, xs) {
+    // First position where a per-step signal reaches `level`, interpolated between steps.
+    if (v[0] === level) return xs[0];
+    for (let i = 0; i + 1 < v.length; i++) {
+      const a = v[i] - level, b = v[i + 1] - level;
+      if (b === 0 || a * b < 0) return xs[i] + (xs[i + 1] - xs[i]) * a / (a - b);
+    }
+    throw new Error(`never reaches ${fmtNum(level)} (goes from ${fmtNum(least(v))} to ${fmtNum(most(v))})`);
   }
 
   function powers(n, odd) {
@@ -1171,7 +1303,7 @@ function createSimCore(THREE) {
 
   function compileMeasure(src) {
     // -> { fn(scope), vars (used directly), stepVars (used inside a measurement function) } | { error }.
-    try { return _compileExpr(String(src), MEASURE_FUNCS); } catch (err) { return { error: err.message }; }
+    try { return _compileExpr(String(src), measureDef); } catch (err) { return { error: err.message }; }
   }
 
   function perStepNames(cfg, dofIndex) {
@@ -1202,7 +1334,7 @@ function createSimCore(THREE) {
     if (c.error) return c.error;
     const moving = perStepNames(cfg, dofIndex), params = new Set(cfg.params.map(p => p.name));
     for (const v of c.vars) {
-      if (moving.has(v)) return `'${v}' has one value per step: use it inside a measurement, e.g. max(${v})`;
+      if (moving.has(v)) return `'${v}' has one value per step: choose what to take from the sweep, e.g. mean(${v}) or max(${v})`;
       if (!params.has(v)) return `unknown name '${v}'`;
     }
     for (const v of c.stepVars) if (!moving.has(v) && !params.has(v)) return `unknown name '${v}'`;
@@ -1232,7 +1364,8 @@ function createSimCore(THREE) {
   const STUDY_MAX_VARIANTS = 20000;
   function defaultStudy() {
     // dof: the DOF that is swept; across: repeat at `positions` positions of another DOF and keep
-    // each measurement's worst value (null = the other DOFs stay at their sliders).
+    // each measurement's worst value, or the average if it has no better direction (goal 'none').
+    // across = null: the other DOFs stay at their sliders.
     return { dof: 0, across: null, vary: [], measures: [] };
   }
   function defaultMeasure(name, expr) { return { name, expr, goal: 'min', limit: '' }; }
@@ -1246,7 +1379,7 @@ function createSimCore(THREE) {
     const list = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object');
     out.vary = list(out.vary).map(v => ({ param: String(v.param ?? ''), values: String(v.values ?? '') }));
     out.measures = list(out.measures).map((m, i) => ({
-      name: String(m.name ?? `m${i}`), expr: String(m.expr ?? ''), goal: m.goal === 'max' ? 'max' : 'min', limit: m.limit ?? '' }));
+      name: String(m.name ?? `m${i}`), expr: String(m.expr ?? ''), goal: ['max', 'none'].includes(m.goal) ? m.goal : 'min', limit: m.limit ?? '' }));
     return out;
   }
 
@@ -1331,7 +1464,7 @@ function createSimCore(THREE) {
     study.measures.forEach((m, i) => {
       const why = measureProblem(cfg, study.dof, m.expr);
       if (why) errors.set(`measures.${i}.expr`, why);
-      if (m.limit !== '') { const r = evalExpr(m.limit, state.params); if (r.error) errors.set(`measures.${i}.limit`, r.error); }
+      if (m.limit !== '' && m.goal !== 'none') { const r = evalExpr(m.limit, state.params); if (r.error) errors.set(`measures.${i}.limit`, r.error); }
     });
     const variants = lists.reduce((n, l) => n * l.length, 1);
     if (variants > STUDY_MAX_VARIANTS) errors.set('vary', `${variants} variants: the maximum is ${STUDY_MAX_VARIANTS}`);
@@ -1353,7 +1486,7 @@ function createSimCore(THREE) {
     if (plan.errors.size) throw new Error(plan.errors.values().next().value);
     const { dof, across, vary, measures } = cfg.study;
     const names = vary.map(v => v.param);
-    const limits = measures.map(m => (m.limit === '' ? null : evalExpr(m.limit, plan.params).value));
+    const limits = measures.map(m => (m.limit === '' || m.goal === 'none' ? null : evalExpr(m.limit, plan.params).value));
 
     const positions = [];
     if (across) {
@@ -1375,6 +1508,7 @@ function createSimCore(THREE) {
       measures.forEach((m, k) => {
         const r = evalMeasure(job.cfg, sweep, m.expr, prepared), was = job.row.values[k];
         if (r.error) job.row.errors[k] = job.row.errors[k] || r.error;
+        else if (m.goal === 'none') job.row.values[k] = (was ?? 0) + r.value / positions.length;     // the average
         else if (was === null || (m.goal === 'max' ? r.value < was : r.value > was)) job.row.values[k] = r.value;   // the worst so far
       });
     };
@@ -1444,6 +1578,6 @@ function createSimCore(THREE) {
     magnetOrientationQuat, magLocalDir, magnetLocalToFixture, dofValueAt, dofOffsetMatrix, dofFrameMatrix, fixtureWorldMatrix,
     magnetWorldPose, buildSweep, computeSweep, sweepProblem,
     usableSensorNames, usableOutputNames, outputPlan, outputProblems, unwrapDeg, evalOutputs, outputFits, outputWithoutDof, buildCSV,
-    defaultStudy, defaultMeasure, studyWithoutDof, expandValues, measureProblem, evalMeasure, checkStudy, withParams, runStudy, studyCSV
+    defaultStudy, defaultMeasure, studyWithoutDof, expandValues, EXPR_FUNCS, MEASURE_FUNCS, measureCalls, measureProblem, explainMeasure, evalMeasure, checkStudy, withParams, runStudy, studyCSV
   };
 }

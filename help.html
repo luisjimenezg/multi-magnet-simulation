@@ -390,22 +390,25 @@ in the plot and an empty CSV cell.</p>
 <!-- ============================================================ -->
 <section id="help-study">
 <h2>Studies: comparing variants</h2>
-<p>The <strong>Study</strong> tab repeats one sweep for many <a href="#help-params">parameter</a>
-values and compares the results. You don't need it for normal use, and it adds nothing to a design
-until you fill it in.</p>
+<p>The <strong>Study</strong> tab answers questions like "which distance gives the strongest signal?" or
+"how much worse does it get if this part is 0.2&nbsp;mm off?". It works for any design. You don't need it
+for normal use, and it adds nothing to a design until you fill it in.</p>
+<p>It works in three steps:</p>
 <ol>
-  <li><strong>Vary</strong>: choose parameters and their values. Every combination is one variant.</li>
-  <li><strong>Sweep</strong>: choose the DOF each variant sweeps. The other DOFs stay at their
-      sliders. To cover another DOF too, choose it under <em>keeps the worst result across</em>: the
-      sweep is repeated at evenly spaced positions of that DOF, and each measurement keeps its worst
-      value.</li>
-  <li><strong>Measure</strong>: add at least one measurement, a formula that turns the whole sweep into
-      one number. <em>Better</em> says whether lower or higher is good. A <em>limit</em> is optional
-      and marks each variant as pass or fail.</li>
-  <li><strong>Run study</strong>. Click a column title to sort, best first.</li>
+  <li><strong>Vary</strong>: choose <a href="#help-params">parameters</a> and their values. Every
+      combination is one <em>variant</em> of the design. Without any, the study measures the design as it
+      is.</li>
+  <li><strong>Sweep</strong>: every variant moves the chosen DOF through its range, like the Simulate
+      button. The other DOFs stay at their sliders. To cover another DOF too, choose it under <em>keeps
+      the worst result across</em>: the sweep is repeated at evenly spaced positions of that DOF.</li>
+  <li><strong>Measure</strong>: a sweep gives curves, and curves are hard to compare. A
+      <a href="#help-measures">measurement</a> turns each sweep into one number, such as an average or a
+      largest error.</li>
 </ol>
+<p><strong>Run study</strong> then gives a table with one line per variant and one column per
+measurement.</p>
 
-<h3>Values</h3>
+<h3>Values to vary</h3>
 <table>
   <thead><tr><th>You type</th><th>Values</th></tr></thead>
   <tbody>
@@ -416,48 +419,104 @@ until you fill it in.</p>
   </tbody>
 </table>
 
-<h3>Measurement functions</h3>
-<p>These take a formula with one value per step: sensors, outputs, <code>dofA</code>…, parameters.
-Around them you can calculate as usual, for example <code>span(psi) / 80</code>.</p>
+<h3 id="help-measures">Measurements</h3>
+<p>Under <em>+ Add a measurement</em>, choose what you want to know and the signal to measure, then press
+<strong>Add</strong>. That writes a formula, which you can edit. The text under each formula says what it
+means for your design. <em>Functions and names for formulas</em> lists everything you can use; click an
+entry to insert it.</p>
+<ul>
+  <li><strong>Signal</strong>: something that changes during the sweep, such as an output, a sensor or
+      <code>dofA</code>. If you need a combination often, make it an <a href="#help-outputs">output</a>
+      and measure that.</li>
+  <li><strong>Better</strong>: whether lower or higher is good. It decides which variants come first when
+      you sort. Choose <em>neither</em> for a number you only want to see.</li>
+  <li><strong>Limit</strong> (optional): marks each variant as pass or fail.</li>
+</ul>
+<p>An example: a design has an output <code>angle</code> that should follow DOF A.</p>
 <table>
-  <thead><tr><th>Function</th><th>Result</th></tr></thead>
+  <thead><tr><th>You want to know</th><th>Formula</th></tr></thead>
   <tbody>
-    <tr><td><code>min(x)</code>, <code>max(x)</code>, <code>mean(x)</code></td><td>smallest, largest, average</td></tr>
-    <tr><td><code>maxabs(x)</code></td><td>largest size, ignoring the sign: <code>maxabs(theta - dofA)</code></td></tr>
-    <tr><td><code>rms(x)</code></td><td>root mean square</td></tr>
-    <tr><td><code>span(x)</code></td><td>largest minus smallest</td></tr>
-    <tr><td><code>monotonic(x)</code></td><td>1 if it always rises or always falls, otherwise 0</td></tr>
-    <tr><td><code>minslope(x)</code></td><td>flattest slope between two steps, per mm or degree</td></tr>
-    <tr><td><code>at(x, 5)</code></td><td>value where the swept DOF is 5</td></tr>
-    <tr><td><code>noise(x, 0.05)</code></td><td>error of x when every sensor has its own random error of
-        0.05 mT (RMS), at the worst step</td></tr>
-    <tr><td><code>stray(x, 0.5)</code></td><td>error of x caused by a uniform outside field of 0.5 mT in its
-        worst direction, at the worst step</td></tr>
-    <tr><td><code>fiterror(x, y, 3)</code></td><td>largest error left after fitting y with a polynomial of
-        degree 3 in x</td></tr>
-    <tr><td><code>oddfiterror(x, y, 3)</code></td><td>the same with odd powers only: a1·x + a3·x³</td></tr>
-    <tr><td><code>fitcoef(x, y, 3, 1)</code>, <code>oddfitcoef(x, y, 3, 1)</code></td><td>the coefficient of
-        x¹ in those fits</td></tr>
+    <tr><td>The average field at sensor 0</td><td><code>mean(S0)</code></td></tr>
+    <tr><td>The worst error of the angle</td><td><code>maxabs(angle - dofA)</code></td></tr>
+    <tr><td>Whether two positions can give the same angle</td><td><code>monotonic(angle)</code>, limit 1</td></tr>
+    <tr><td>The weakest total field at a 3-axis sensor</td><td><code>min(hypot(S0, S1, S2))</code></td></tr>
+    <tr><td>Where a switch with a 5&nbsp;mT threshold turns on</td><td><code>crossing(S0, 5)</code></td></tr>
+    <tr><td>How much the angle jitters with real sensors</td><td><code>noise(angle, 0.05)</code></td></tr>
+    <tr><td>Signal range per mm of magnet height</td><td><code>span(S0) / height</code></td></tr>
   </tbody>
 </table>
-<p>A fit is made again for every variant, so <code>oddfiterror(psi, dofA, 3)</code> shows how well a
-design <em>could</em> be calibrated, while an error computed with fixed factors shows how well the
-present calibration suits it. With one value inside, <code>min</code> and <code>max</code> work over the
-sweep; with several, <code>max(a, b)</code> is the ordinary function.</p>
+<p>If you write only <code>S0</code>, the app asks what to take from the sweep, because <code>S0</code> has
+one value per position. A parameter is the opposite: it is fixed during a sweep, so its average is just its
+value. A measurement never averages over variants; for that, use the exported CSV.</p>
 
-<h4>How robust is a reading?</h4>
-<p><code>noise</code> and <code>stray</code> change the sensor readings slightly and follow the effect through all
-your formulas, so the result is in the unit of x: degrees for an angle, mm for a position.
-<code>noise(theta, 0.05)</code> of 0.3 means the angle typically scatters by 0.3° (occasionally up to three
-times that). Take the first number from the sensor's data sheet: its RMS noise in mT.</p>
+<h4>Values</h4>
+<table>
+  <thead><tr><th>Function</th><th>What it gives, and when to use it</th></tr></thead>
+  <tbody>
+    <tr><td><code>mean(x)</code></td><td>Average. <code>average(x)</code> and <code>avg(x)</code> are the same.</td></tr>
+    <tr><td><code>min(x)</code>, <code>max(x)</code></td><td>Smallest and largest value. The smallest signal strength shows the weakest point.</td></tr>
+    <tr><td><code>maxabs(x)</code></td><td>Largest size, ignoring the sign. The usual choice for an error.</td></tr>
+    <tr><td><code>span(x)</code></td><td>Largest minus smallest: how much the signal changes.</td></tr>
+    <tr><td><code>rms(x)</code></td><td>Root mean square: a typical size, less affected by one bad position.</td></tr>
+    <tr><td><code>std(x)</code></td><td>Standard deviation: how much the signal varies around its average. 0 = constant.</td></tr>
+  </tbody>
+</table>
+
+<h4>Accuracy</h4>
+<table>
+  <thead><tr><th>Function</th><th>What it gives, and when to use it</th></tr></thead>
+  <tbody>
+    <tr><td><code>maxabs(x - dofA)</code></td><td>Largest error against the real position, with the formulas as they are.</td></tr>
+    <tr><td><code>fiterror(x, y, 3)</code></td><td>Largest error left after calculating y from x with the best curve of degree 3. The curve is fitted again for every variant, so this shows how well each one <em>could</em> be calibrated.</td></tr>
+    <tr><td><code>oddfiterror(x, y, 3)</code></td><td>The same with odd powers only (a1·x + a3·x³), for signals that behave the same on both sides of zero.</td></tr>
+    <tr><td><code>fitcoef(x, y, 3, 1)</code>, <code>oddfitcoef(x, y, 3, 1)</code></td><td>The factor of x¹ in those curves.</td></tr>
+  </tbody>
+</table>
+
+<h4>Robustness</h4>
+<table>
+  <thead><tr><th>Function</th><th>What it gives, and when to use it</th></tr></thead>
+  <tbody>
+    <tr><td><code>noise(x, 0.05)</code></td><td>Typical error of x when every sensor has its own random noise of 0.05 mT (RMS), at the worst position.</td></tr>
+    <tr><td><code>stray(x, 0.5)</code></td><td>Error of x caused by a uniform outside field of 0.5 mT in its worst direction, at the worst position.</td></tr>
+  </tbody>
+</table>
+<p>Both change the sensor readings slightly and follow the effect through all your formulas, so the result
+is in the unit of x: degrees for an angle, mm for a position. <code>noise(angle, 0.05)</code> of 0.3 means
+the angle typically scatters by 0.3°, and single readings by up to about three times that. The 0.05 and 0.5
+are only starting values: take the noise from your sensor's data sheet.</p>
 <ul>
   <li>A calibration keeps the curve it had without the disturbance, as in a real device.</li>
-  <li>Differences between sensors with the same axis direction cancel a uniform outside field. A magnet or
-      steel part close by is not uniform, so <code>stray</code> doesn't fully cover it.</li>
+  <li>A <code>stray</code> of 0 is not a mistake. Differences between sensors with the same axis direction
+      cancel a uniform outside field. The field of a magnet or steel part close by is not uniform, so
+      <code>stray</code> doesn't fully cover it.</li>
   <li>For an angle that passes ±180°, tick <em>unwrap °</em> on the output; otherwise the jump counts as an
       error.</li>
   <li>For mechanical tolerances, freeze the calibration and vary the dimension instead.</li>
 </ul>
+
+<h4>Shape</h4>
+<table>
+  <thead><tr><th>Function</th><th>What it gives, and when to use it</th></tr></thead>
+  <tbody>
+    <tr><td><code>monotonic(x)</code></td><td>1 if the signal always rises or always falls, otherwise 0. 1 means each reading belongs to a single position. Use it with a limit of 1.</td></tr>
+    <tr><td><code>minslope(x)</code>, <code>maxslope(x)</code></td><td>Flattest and steepest slope between two steps, per mm or degree. A low flattest slope means small movements are hard to detect there.</td></tr>
+  </tbody>
+</table>
+
+<h4>Positions</h4>
+<table>
+  <thead><tr><th>Function</th><th>What it gives, and when to use it</th></tr></thead>
+  <tbody>
+    <tr><td><code>at(x, 5)</code></td><td>Value where the swept DOF is at 5.</td></tr>
+    <tr><td><code>crossing(x, 2)</code></td><td>First position where the signal reaches 2, for example a switching point. A variant that never reaches it shows the reason instead.</td></tr>
+    <tr><td><code>posmin(x)</code>, <code>posmax(x)</code></td><td>Position of the smallest and largest value, as exact as the steps of the sweep.</td></tr>
+  </tbody>
+</table>
+<p>You can calculate with the results, for example <code>span(S0) / 80</code> or
+<code>max(mean(S0), mean(S1))</code>. All ordinary functions (<code>abs</code>, <code>hypot</code>,
+<code>atan2</code>…) work too. <code>min</code> and <code>max</code> with one value work over the sweep; with
+several, they are the ordinary functions.</p>
 
 <h3>Results</h3>
 <ul>

@@ -11,7 +11,7 @@ from a CDN) and the automation packages:
     pip install -r requirements-automation.txt
     playwright install chromium
 Usage:
-    python test_app.py
+    python test_app.py [page | automation]      one part only, e.g. to run both at the same time
 """
 
 import json
@@ -107,7 +107,20 @@ def test_page(browser, base):
     name = p.locator('[data-study="vary.0.param"]').input_value()
     before = float(p.evaluate("n => document.querySelector(`[data-path='params.${n}.value']`).value", 0))
     values.fill(f"{before * 0.9}, {before}, {before * 1.1}")
-    p.select_option("#study-preset", label="Range of a signal")
+    p.select_option("[data-build=fn]", "mean")
+    p.click("[data-study-build]")
+    check("Add writes the formula and explains it", p.locator('[data-study="measures.0.expr"]').input_value().startswith("mean(")
+          and "Average of" in p.locator("[data-explain='0']").inner_text(), p.locator("[data-explain='0']").inner_text())
+    formula = p.locator('[data-study="measures.0.expr"]')
+    formula.fill("S0")
+    formula.select_text()
+    p.click("#study-funcs summary")
+    p.locator("[data-study-insert='span(|)']").click()
+    check("the function list inserts around the selected text", formula.input_value() == "span(S0)", formula.input_value())
+    p.select_option('[data-study="measures.0.goal"]', "max")
+    documented = p.evaluate("""async () => { const text = await (await fetch('help.html')).text();
+        return Object.keys(createSimCore(await import('three')).MEASURE_FUNCS).filter(f => !text.includes(`<code>${f}(`)); }""")
+    check("the help explains every measurement function", documented == [], documented)
     p.locator('[data-study="measures.0.limit"]').fill("0")
     p.click("[data-study-run]")
     p.wait_for_selector(".study-table tbody tr:nth-child(4)", timeout=30_000)
@@ -159,6 +172,7 @@ def test_automation(browser, base):
 
 
 def main():
+    parts = sys.argv[1:] or ['page', 'automation']
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -169,8 +183,8 @@ def main():
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            test_page(browser, f"http://127.0.0.1:{port}")
-            test_automation(browser, f"http://127.0.0.1:{port}")
+            if 'page' in parts: test_page(browser, f"http://127.0.0.1:{port}")
+            if 'automation' in parts: test_automation(browser, f"http://127.0.0.1:{port}")
             browser.close()
     finally:
         server.terminate()

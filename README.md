@@ -341,11 +341,15 @@ values and reduces each sweep to a few numbers, e.g. "largest readout error for 
 
 - **Vary**: parameters and values: `6, 8, 10`, `8:12` (step 1) or `8:12:0.5`.
 - **Sweep**: the DOF to sweep, and optionally another DOF across which the worst result is kept.
-- **Measure**: formulas giving one number per sweep, with an optional pass/fail limit. Functions:
-  `min max maxabs mean rms span monotonic minslope at`, `noise(x, mT)` and `stray(x, mT)` (error of
-  x from sensor noise / a uniform outside field), plus `fiterror(x, y, n)`, `oddfiterror(x, y, n)`,
-  `fitcoef(x, y, n, k)` and `oddfitcoef(x, y, n, k)` for polynomial fits, which
-  are redone for every variant.
+- **Measure**: formulas giving one number per sweep, with an optional pass/fail limit. An add form
+  writes them (what to measure, of which signal), each one is explained in words for the open design,
+  and a clickable list shows every function and name. Functions:
+  - values: `mean` (or `average`) `min max maxabs span rms std`
+  - accuracy: `fiterror(x, y, n)`, `oddfiterror(x, y, n)`, `fitcoef(x, y, n, k)`, `oddfitcoef(x, y, n, k)`:
+    polynomial fits, redone for every variant
+  - robustness: `noise(x, mT)`, `stray(x, mT)`: error of x from sensor noise / a uniform outside field
+  - shape: `monotonic minslope maxslope`
+  - positions: `at(x, position)`, `crossing(x, level)`, `posmin posmax`
 
 Results are a sortable table, a line plot or heatmap, and a CSV. **Use** puts a variant into the design.
 The setup is stored in the config as `study`; the in-app help explains each function.

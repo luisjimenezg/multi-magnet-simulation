@@ -341,18 +341,18 @@ BATCH_JS = r"""async ({ timeoutMs }) => {
         told = Date.now();
         console.info(`[batch] ${job.label}: ${done} of ${total} sweeps`);
       } });
-      // Summary: how many variants pass, and the best one by the first measurement.
-      const rows = res.rows.length > 1 ? res.rows.slice(1) : res.rows, m = res.measures[0];
-      const good = rows.filter(r => r.values[0] !== null && r.pass !== false);
-      const pool = good.length ? good : rows.filter(r => r.values[0] !== null);
-      const best = pool.length ? pool.reduce((a, b) => ((m.goal === 'max' ? b.values[0] > a.values[0] : b.values[0] < a.values[0]) ? b : a)) : null;
+      // Summary: how many variants pass, and the best one by the first measurement with a better direction.
+      const rows = res.rows.length > 1 ? res.rows.slice(1) : res.rows, k = Math.max(0, res.measures.findIndex(q => q.goal !== 'none')), m = res.measures[k];
+      const good = rows.filter(r => r.values[k] !== null && r.pass !== false);
+      const pool = good.length ? good : rows.filter(r => r.values[k] !== null);
+      const best = pool.length && m.goal !== 'none' ? pool.reduce((a, b) => ((m.goal === 'max' ? b.values[k] > a.values[k] : b.values[k] < a.values[k]) ? b : a)) : null;
       const num = v => String(+v.toPrecision(5));
       return {
         csv: core.studyCSV(res),
         summary: [`${rows.length} variant${rows.length === 1 ? '' : 's'}`,
                   res.measures.some(q => q.limitValue !== null) ? `${rows.filter(r => r.pass).length} pass` : '',
                   rows.some(r => r.errors.some(Boolean)) ? `${rows.filter(r => r.errors.some(Boolean)).length} with errors (see the CSV)` : '',
-                  best ? `best ${m.name} ${num(best.values[0])}${res.params.length ? ` at ${res.params.map(n => `${n}=${num(best.params[n])}`).join(', ')}` : ''}` : ''
+                  best ? `best ${m.name} ${num(best.values[k])}${res.params.length ? ` at ${res.params.map(n => `${n}=${num(best.params[n])}`).join(', ')}` : ''}` : ''
                  ].filter(Boolean).join('; ')
       };
     }

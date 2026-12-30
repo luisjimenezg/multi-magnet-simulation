@@ -328,6 +328,7 @@
     .help-body h2 { font-size: 1.1rem; margin: 1.6rem 0 0.5rem; padding-top: 0.6rem;
                     border-top: 1px solid var(--pico-muted-border-color); }
     .help-body h3 { font-size: 0.92rem; margin: 1rem 0 0.35rem; }
+    .help-body h4 { font-size: 0.85rem; margin: 0.9rem 0 0.3rem; }
     .help-body p, .help-body ul, .help-body ol, .help-body table { margin-bottom: 0.6rem; }
     .help-body table { font-size: 0.8rem; }
     .help-body th, .help-body td { padding: 0.25rem 0.5rem; }
@@ -995,6 +996,23 @@
     #study .study-line input.count { width: 3.5rem; }
     .study-problem { color: var(--app-danger); font-size: 0.74rem; margin: -0.15rem 0 0.4rem; }
     .study-problem:empty { display: none; }
+    .study-explain { color: var(--app-muted); font-size: 0.74rem; line-height: 1.45; margin: -0.1rem 0 0.7rem; }
+    .study-explain:empty { display: none; }
+    .study-explain code, #study-funcs code, #study-add code { font-size: 0.95em; padding: 0.05rem 0.25rem; background: var(--app-surface-2); color: var(--app-text); }
+    .study-explain strong { color: var(--app-text); font-weight: 500; }
+    .study-explain .warn { color: var(--app-danger); }
+    #study-add { border-top: 1px solid var(--app-border); padding-top: 0.6rem; margin-top: 0.2rem; }
+    #study-add .study-line { margin-bottom: 0.3rem; }
+    #study-add select[data-build=fn] { max-width: 20rem; }
+    #study .study-line input.num { width: 4.5rem; }
+    #study-funcs { margin: 0.6rem 0 0; padding: 0; border: 0; }
+    #study-funcs summary { font-size: 0.78rem; font-weight: 500; margin: 0; }
+    #study-funcs h4 { font-size: 0.74rem; margin: 0.7rem 0 0.2rem; color: var(--app-muted); font-weight: 600; }
+    .study-fn { display: grid; grid-template-columns: minmax(9rem, 14rem) 1fr; gap: 0.6rem; align-items: baseline; font-size: 0.76rem; padding: 0.1rem 0; }
+    #study .study-chip { padding: 0.05rem 0.35rem; font: 0.95em ui-monospace, Consolas, monospace; text-align: left; justify-self: start;
+                         background: var(--app-surface-2); border: 1px solid var(--app-border); color: var(--app-text); }
+    #study .study-chip:hover { border-color: var(--app-accent); }
+    .study-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; font-size: 0.76rem; }
     #study-run { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; margin: 0.9rem 0; }
     #study-run progress { width: 12rem; margin: 0; }
     #study-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 0.8rem; align-items: start; }
@@ -4065,17 +4083,18 @@
     let studyView = { m: 0, x: 0, by: -1, heat: false };
     const STUDY_TABLE_ROWS = 300;     // the table shows this many; the CSV has every variant
 
-    // Ready-made measurements. s = a signal of this design, d = the swept DOF's name.
-    const STUDY_PRESETS = [
-      { label: 'Largest error against the position', name: 'error',  goal: 'min', limit: '', expr: (s, d) => `maxabs(${s} - ${d})` },
-      { label: 'Error left after a cubic calibration', name: 'fit_error', goal: 'min', limit: '', expr: (s, d) => `fiterror(${s}, ${d}, 3)` },
-      { label: 'Range of a signal',                   name: 'range',  goal: 'max', limit: '', expr: s => `span(${s})` },
-      { label: 'Always rising or falling (1 = yes)',  name: 'monotonic', goal: 'max', limit: 1, expr: s => `monotonic(${s})` },
-      { label: 'Weakest slope',                       name: 'slope',  goal: 'max', limit: '', expr: s => `minslope(${s})` },
-      { label: 'Error from sensor noise (0.05 mT)',   name: 'noise',  goal: 'min', limit: '', expr: s => `noise(${s}, 0.05)` },
-      { label: 'Error from an outside field (0.5 mT)', name: 'stray', goal: 'min', limit: '', expr: s => `stray(${s}, 0.5)` },
-      { label: 'Largest value',                       name: 'peak',   goal: 'max', limit: '', expr: s => `max(${s})` }
-    ];
+    // The add form's choices: every measurement function, plus one ready-made combination. The form
+    // only writes a formula (`make`), which then stays editable like any other.
+    const STUDY_KINDS = {
+      error: { group: 'Accuracy', title: 'Largest error against the real position', goal: 'min', numbers: [], make: (x, pos) => `maxabs(${x} - ${pos})` }
+    };
+    Object.entries(core.MEASURE_FUNCS).forEach(([fn, def]) => {
+      STUDY_KINDS[fn] = { ...def, numbers: def.numbers || [], make: (x, pos, nums) => `${fn}(${[x, ...(def.args.startsWith('ss') ? [pos] : []), ...nums].join(', ')})` };
+    });
+    const STUDY_GROUPS = ['Values', 'Accuracy', 'Robustness', 'Shape', 'Positions'];
+    let studyBuild = { fn: '', x: '', nums: [] };     // what the add form shows
+    let studyFuncsOpen = false;
+    let studyLastFormula = null;                      // the formula field last used: where the lists insert
 
     const studyEl = () => document.getElementById('study');
     const studyOf = () => config.study || core.defaultStudy();
@@ -4126,17 +4145,18 @@
         <div class="study-row measure">
           <input type="text" data-study="measures.${i}.name" value="${escAttr(m.name)}" autocomplete="off" aria-label="Name">
           <input type="text" data-study="measures.${i}.expr" value="${escAttr(m.expr)}" autocomplete="off" spellcheck="false" aria-label="Formula">
-          <select data-study="measures.${i}.goal" aria-label="Which is better">${opt('min', 'lower', m.goal === 'min')}${opt('max', 'higher', m.goal === 'max')}</select>
-          <input type="text" data-study="measures.${i}.limit" value="${escAttr(m.limit)}" autocomplete="off" aria-label="Limit" placeholder="none">
+          <select data-study="measures.${i}.goal" aria-label="Which is better">${opt('min', 'lower', m.goal === 'min')}${opt('max', 'higher', m.goal === 'max')}${opt('none', 'neither', m.goal === 'none')}</select>
+          <input type="text" data-study="measures.${i}.limit" value="${escAttr(m.goal === 'none' ? '' : m.limit)}" autocomplete="off" aria-label="Limit" placeholder="none"
+            ${m.goal === 'none' ? 'disabled title="A limit needs to know whether lower or higher is better"' : 'title="Optional: marks each variant as pass or fail"'}>
           <button type="button" class="btn-x" data-study-remove="measures.${i}" title="Remove this measurement" aria-label="Remove">✕</button>
-        </div><div class="study-problem" data-problem="measures.${i}"></div>`).join('');
+        </div><div class="study-problem" data-problem="measures.${i}"></div><div class="study-explain" data-explain="${i}"></div>`).join('');
       document.getElementById('study-setup').innerHTML = `
         <div class="study-card">
           <h3>Vary<button type="button" class="help-btn" data-help="study" title="Help: studies" aria-label="Help: studies">?</button></h3>
           ${config.params.length
-            ? `${vary || '<p class="muted">Choose the parameters to change. Every combination of their values is simulated.</p>'}
+            ? `${vary || '<p class="muted">Choose the parameters to change. Every combination of their values is one variant. Without any, the study measures the design as it is.</p>'}
                <button type="button" class="outline" data-study-add="vary">+ Vary a parameter</button>`
-            : '<p class="muted">A study changes parameters, and this design has none yet. Add one under <strong>Parameters</strong> in the side panel, and use its name in a magnet, sensor or fixture field.</p>'}
+            : '<p class="muted">This design has no parameters yet, so the study measures it as it is. To compare variants, add one under <strong>Parameters</strong> in the side panel and use its name in a magnet, sensor or fixture field.</p>'}
         </div>
         <div class="study-card">
           <h3>Sweep</h3>
@@ -4150,13 +4170,98 @@
           <p class="muted" id="study-held" style="margin:0"></p>
         </div>
         <div class="study-card" style="grid-column: 1 / -1">
-          <h3>Measure</h3>
+          <h3>Measure<button type="button" class="help-btn" data-help="measures" title="Help: measurements" aria-label="Help: measurements">?</button></h3>
+          <p class="muted" id="study-sweep-note"></p>
           ${measures ? `<div class="study-row measure head"><span>Name</span><span>Formula: one number per sweep</span><span>Better</span><span>Limit</span><span style="width:1.4rem"></span></div>${measures}`
-                     : '<p class="muted">Each measurement turns a whole sweep into one number to compare, such as the largest error of an output.</p>'}
-          <div class="study-line"><select id="study-preset" aria-label="Add a measurement"><option value="">+ Add a measurement…</option>
-            ${STUDY_PRESETS.map((p, i) => opt(i, p.label)).join('')}</select></div>
+                     : ''}
+          <div id="study-add"></div>
+          <details id="study-funcs" ${studyFuncsOpen ? 'open' : ''}><summary>Functions and names for formulas</summary>${studyFuncsHTML()}</details>
         </div>`;
+      renderStudyAdd();
       updateStudyCheck();
+    }
+
+    const studyPos = () => `dof${dofLabel(studyOf().dof)}`;
+    const codeText = s => escHtml(s).replace(/`([^`]*)`/g, '<code>$1</code>');       // `x` -> code
+
+    function studySignals() {
+      // What can be measured: [[group, [name, …]], …], each name usable in a formula.
+      const sensors = core.usableSensorNames(config).names;
+      return [['Outputs', core.usableOutputNames(config).names.filter(Boolean)],
+              ['Sensors', config.sensors.map((_, i) => sensors[i] || `S${i}`)],
+              ['Positions', config.dofs.map((_, k) => `dof${dofLabel(k)}`)]].filter(([, list]) => list.length);
+    }
+
+    function explainHTML(src) {
+      // A measurement formula in words, for this design ('' while it has an error).
+      const info = core.explainMeasure(config, studyOf().dof, src);
+      if (!info) return '';
+      const { calls, unit, uses } = info, whole = calls.length === 1 && core.measureCalls(src)[0].whole;
+      const lines = calls.map(c => `${whole ? '' : `<code>${escHtml(c.name)}</code>: `}<strong>${codeText(c.says)}${whole && unit ? ` (${escHtml(unit)})` : ''}.</strong> ${escHtml(c.read)}`
+        + (c.still ? `<br><span class="warn">${codeText(c.still.length ? `${c.still.map(n => `\`${n}\``).join(', ')} stays the same during each sweep, so this only repeats a fixed value. Measure a signal that changes, such as an output or a sensor.` : 'This uses no signal, so it is the same for every sweep.')}</span>` : ''));
+      if (!calls.length) lines.push('A fixed value for each variant: it uses no signal from the sweep.');
+      if (uses.length) lines.push(`Here ${uses.map(u => `<code>${escHtml(`${u.name} = ${u.expr}`)}</code>${u.calibrated ? `, calibrated to ${u.calibrated}` : ''}`).join(' and ')}.`);
+      return lines.join('<br>');
+    }
+
+    function studyBuiltFormula() {
+      const kind = STUDY_KINDS[studyBuild.fn];
+      return kind ? kind.make(studyBuild.x, studyPos(), kind.numbers.map((_, i) => normalizeExprText(String(studyBuild.nums[i] ?? '')).trim())) : '';
+    }
+
+    function renderStudyAdd() {
+      const groups = studySignals(), all = groups.flatMap(([, list]) => list), dof = studyOf().dof;
+      if (!all.includes(studyBuild.x)) {               // start with an output plotted in this sweep
+        const outs = core.usableOutputNames(config).names;
+        studyBuild.x = outs.find((n, i) => n && (config.outputs[i].dofs || []).includes(dof)) || outs.find(Boolean) || all[0];
+      }
+      const kind = STUDY_KINDS[studyBuild.fn], opt = (v, text, on) => `<option value="${escAttr(v)}" ${on ? 'selected' : ''}>${escHtml(text)}</option>`;
+      document.getElementById('study-add').innerHTML = `<div class="study-line">
+        <select data-build="fn" aria-label="What to measure">${opt('', '+ Add a measurement…', !kind)}
+          ${STUDY_GROUPS.map(g => `<optgroup label="${g}">${Object.entries(STUDY_KINDS).filter(([, k]) => k.group === g).map(([v, k]) => opt(v, k.title, v === studyBuild.fn)).join('')}</optgroup>`).join('')}
+        </select>
+        ${!kind ? '' : `<label style="margin:0">of <select data-build="x" aria-label="Signal">${groups.map(([g, list]) => `<optgroup label="${g}">${list.map(n => opt(n, n, n === studyBuild.x)).join('')}</optgroup>`).join('')}</select></label>
+        ${kind.numbers.map(([label], i) => `<label style="margin:0">${escHtml(label)} <input type="text" class="num" data-build="${i}" value="${escAttr(studyBuild.nums[i] ?? '')}" autocomplete="off" spellcheck="false"></label>`).join('')}
+        <button type="button" data-study-build>Add</button>`}</div>
+        <div class="study-explain" id="study-add-preview" style="margin:0"></div>`;
+      updateStudyAdd();
+    }
+    function updateStudyAdd() {
+      const src = studyBuiltFormula(), problem = src && core.measureProblem(config, studyOf().dof, src);
+      document.getElementById('study-add-preview').innerHTML = !src ? '' : problem ? `<span class="warn">${escHtml(problem)}</span>`
+        : `${explainHTML(src)}<br>Formula: <code>${escHtml(src)}</code>`;
+      const add = document.querySelector('[data-study-build]');
+      if (add) add.disabled = !!problem;
+    }
+
+    function studyFuncsHTML() {
+      const chip = (text, insert = text, title = '') => `<button type="button" class="study-chip" data-study-insert="${escAttr(insert)}" title="${escAttr(title || 'Insert into the formula')}">${escHtml(text)}</button>`;
+      const defs = Object.entries(core.MEASURE_FUNCS), params = config.params.filter(p => Object.hasOwn(state.params, p.name));
+      const outs = core.usableOutputNames(config).names;
+      return `<p class="muted" style="margin:0.4rem 0 0">Click one to insert it into the formula you edited last. <strong>x</strong> is a signal, or a formula of signals such as <code>S1 - S0</code>. These functions turn the whole sweep into one number:</p>
+        ${STUDY_GROUPS.map(g => `<h4>${g}</h4>${defs.filter(([, d]) => d.group === g)
+          .map(([fn, d]) => `<div class="study-fn">${chip(d.sig, `${fn}(|)`)}<span>${escHtml(d.title)}</span></div>`).join('')}`).join('')}
+        ${studySignals().map(([g, list]) => `<h4>Signals: ${g.toLowerCase()}</h4><div class="study-chips">${list.map(n => {
+          const o = config.outputs[outs.indexOf(n)];
+          return chip(n, n, o ? `${n} = ${o.expr}` : '');
+        }).join('')}</div>`).join('')}
+        ${params.length ? `<h4>Parameters: fixed during a sweep</h4><div class="study-chips">${params.map(p => chip(p.name, p.name, p.description)).join('')}</div>` : ''}
+        <h4>Ordinary functions (angles in degrees)</h4><div class="study-chips">${Object.keys(core.EXPR_FUNCS).map(f => chip(f, `${f}(|)`)).join('')}</div>`;
+    }
+
+    function insertIntoFormula(text) {
+      // Put a function or name at the cursor of the formula used last; '|' marks where the cursor
+      // (or the selected text) goes. Without a formula, a new measurement is started.
+      if (!studyOf().measures.length) editStudy(st => st.measures.push(core.defaultMeasure('m0', '')));
+      if (!studyLastFormula || !studyEl().querySelector(`[data-study="${studyLastFormula}"]`)) studyLastFormula = `measures.${studyOf().measures.length - 1}.expr`;
+      let field = studyEl().querySelector(`[data-study="${studyLastFormula}"]`);
+      if (!field) { renderStudySetup(); field = studyEl().querySelector(`[data-study="${studyLastFormula}"]`); }
+      const { selectionStart: a, selectionEnd: b, value } = field, [before, after] = text.split('|');
+      const inside = after === undefined ? '' : value.slice(a, b);
+      field.value = value.slice(0, a) + before + inside + (after ?? '') + value.slice(b);
+      field.focus();
+      field.setSelectionRange(a + before.length + inside.length, a + before.length + inside.length);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
     function heldText(steps, dof, across) {
@@ -4178,6 +4283,11 @@
       studyEl().querySelectorAll('[data-study]').forEach(el => el.classList.toggle('is-error', check.errors.has(el.dataset.study)));
       const held = heldText(currentSteps(), st.dof, st.across?.dof);
       document.getElementById('study-held').textContent = held ? `Held at the sliders: ${held}` : '';
+      const d = state.dofs[st.dof];
+      document.getElementById('study-sweep-note').textContent = `Each measurement turns one whole sweep of ${studyDofName(st.dof)} (${fmtNum(d.from)} to ${fmtNum(d.to)}${dofUnit(d) === 'mm' ? ' mm' : dofUnit(d)}, ${d.steps + 1} positions) into one number, so variants can be compared.`
+        + (st.across ? ` Over DOF ${dofLabel(st.across.dof)} it keeps the worst value, or the average where neither direction is better.` : '');
+      studyEl().querySelectorAll('[data-explain]').forEach(el => { el.innerHTML = explainHTML(st.measures[el.dataset.explain]?.expr ?? ''); });
+      updateStudyAdd();
       updateStudyRun(check);
     }
 
@@ -4192,7 +4302,7 @@
         return;
       }
       const n = check.variants, varied = studyOf().vary.length;
-      const why = check.errors.get('design') || check.errors.get('vary') || (check.errors.size ? 'Complete the setup above to run' : '');
+      const why = check.errors.get('design') || check.errors.get('vary') || (check.errors.size === 1 && check.errors.get('measures')) || (check.errors.size ? 'Complete the setup above to run' : '');
       const count = `${varied ? `${n} variant${n === 1 ? '' : 's'}` : 'The current design only'}${check.positions > 1 ? ` × ${check.positions} positions` : ''}`;
       box.innerHTML = `<button type="button" data-study-run ${check.errors.size ? 'disabled' : ''}>Run study</button>
         <span class="muted">${escHtml(why || count)}</span>${studyMessage ? `<span class="study-problem" style="margin:0">${escHtml(studyMessage)}</span>` : ''}`;
@@ -4216,6 +4326,7 @@
           onProgress: (done, total) => { run.done = done; run.total = total; updateStudyRun(); },
           cancelled: () => run.cancel
         });
+        res.measures.forEach(m => { m.unit = core.explainMeasure(cfg, cfg.study.dof, m.expr)?.unit || ''; });
         const before = studyResult;
         studyResult = { ...res, steps, dof: cfg.study.dof, signature: studySignature(cfg, steps, res.params) };
         if (!before || JSON.stringify([before.params, before.measures.map(m => m.name)]) !== JSON.stringify([res.params, res.measures.map(m => m.name)])) {
@@ -4289,7 +4400,7 @@
         <div class="study-table"><table>
           <thead><tr><th>#</th>${res.params.length ? '<th></th>' : ''}
             ${res.params.map((p, i) => `<th><button type="button" data-study-sort="param.${i}" title="Sort">${escHtml(p)}${arrow('param', i)}</button></th>`).join('')}
-            ${res.measures.map((m, i) => `<th title="${escAttr(m.expr)}"><button type="button" data-study-sort="measure.${i}" title="Sort, best first: ${escAttr(m.expr)}">${escHtml(m.name || `m${i}`)}${m.limitValue === null ? '' : ` ${m.goal === 'max' ? '≥' : '≤'} ${studyNum(m.limitValue)}`}${arrow('measure', i)}</button></th>`).join('')}
+            ${res.measures.map((m, i) => `<th title="${escAttr(m.expr)}"><button type="button" data-study-sort="measure.${i}" title="${m.goal === 'none' ? 'Sort' : 'Sort, best first'}: ${escAttr(m.expr)}">${escHtml(m.name || `m${i}`)}${m.unit ? ` <span class="muted">(${escHtml(m.unit)})</span>` : ''}${m.limitValue === null ? '' : ` ${m.goal === 'max' ? '≥' : '≤'} ${studyNum(m.limitValue)}`}${arrow('measure', i)}</button></th>`).join('')}
             ${limited ? '<th>Limits</th>' : ''}</tr></thead>
           <tbody>${line({ row: res.rows[0], n: 0 })}${shown.map(line).join('')}</tbody></table></div>`;
       if (!box.firstChild) box.innerHTML = '<div class="study-card" id="study-table-card"></div><div class="study-card" id="study-plot-card"><div class="study-line" id="study-plot-controls"></div><div id="study-plot"></div></div>';
@@ -4310,14 +4421,19 @@
         ${P.length < 2 ? '' : `split by <select data-study-view="by" aria-label="Split by"><option value="-1">nothing</option>${opts(P.map((p, i) => (i === view.x ? null : p)), view.by)}</select>
         ${view.by < 0 ? '' : `as <select data-study-view="heat" aria-label="Chart type"><option value="0">lines</option><option value="1" ${view.heat ? 'selected' : ''}>heatmap</option></select>`}`}`;
 
-      // One value per (x, split) point: the best over any parameter not on the chart.
-      const px = P[view.x], pb = view.by < 0 ? null : P[view.by], groups = new Map();
+      // One value per (x, split) point: the best over any parameter not on the chart (the average for
+      // a measurement without a better direction).
+      const px = P[view.x], pb = view.by < 0 ? null : P[view.by], groups = new Map(), counts = new Map();
       res.rows.slice(1).forEach(r => {
         const v = r.values[view.m], x = r.params[px], b = pb === null ? 0 : r.params[pb];
         if (!Number.isFinite(x) || !Number.isFinite(b)) return;
         if (!groups.has(b)) groups.set(b, new Map());
         const g = groups.get(b), was = g.get(x) ?? null;
-        g.set(x, v === null ? was : was === null ? v : m.goal === 'max' ? Math.max(was, v) : Math.min(was, v));
+        if (m.goal === 'none') {
+          const k = `${b} ${x}`, n = counts.get(k) || 0;
+          g.set(x, v === null ? was : ((was ?? 0) * n + v) / (n + 1));
+          if (v !== null) counts.set(k, n + 1);
+        } else g.set(x, v === null ? was : was === null ? v : m.goal === 'max' ? Math.max(was, v) : Math.min(was, v));
       });
       const up = (a, b) => a - b, bs = [...groups.keys()].sort(up);
       const xs = [...new Set(bs.flatMap(b => [...groups.get(b).keys()]))].sort(up);
@@ -4325,7 +4441,7 @@
       // The split values are ordered numbers, so they share one hue, stepped in lightness.
       const [lo, hi] = dark ? [[59, 110, 201], [214, 228, 255]] : [[116, 160, 240], [23, 48, 112]];
       const shade = t => `rgb(${lo.map((v, i) => Math.round(v + t * (hi[i] - v))).join(',')})`;
-      const name = m.name || `m${view.m}`, start = res.rows[0], traces = [];
+      const name = `${m.name || `m${view.m}`}${m.unit ? ` (${m.unit})` : ''}`, start = res.rows[0], traces = [];
       const heat = view.heat && pb !== null;
       if (heat) {
         traces.push({ type: 'heatmap', x: xs, y: bs, z: bs.map(b => xs.map(x => groups.get(b).get(x) ?? null)), xgap: 2, ygap: 2,
@@ -4342,7 +4458,7 @@
       const axis = { color: c.axis, gridcolor: c.grid, zeroline: false, linecolor: c.zero, tickfont: { size: 11 } };
       const others = P.filter((_, i) => i !== view.x && i !== view.by);
       const layout = {
-        title: { text: others.length ? `Best over ${others.join(', ')}` : '', font: { size: 12, color: c.title } },
+        title: { text: others.length ? `${m.goal === 'none' ? 'Average' : 'Best'} over ${others.join(', ')}` : '', font: { size: 12, color: c.title } },
         xaxis: { ...axis, title: px }, yaxis: { ...axis, title: heat ? pb : name },
         margin: { t: others.length ? 36 : 14, l: 60, r: 14, b: 44 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
         font: { color: c.font, size: 11 }, hoverlabel: { bgcolor: c.hoverBg, bordercolor: c.hoverBorder, font: { color: c.title } },
@@ -4371,10 +4487,14 @@
 
       box.addEventListener('input', e => {
         const t = e.target, path = t.dataset.study;
+        if (t.dataset.build && t.tagName === 'INPUT') { studyBuild.nums[+t.dataset.build] = t.value; updateStudyAdd(); return; }
         if (!path || t.tagName === 'SELECT') return;
         const numeric = path.endsWith('.limit') || path.endsWith('.positions');
         editStudy(st => setAtPath(st, path, numeric && t.value.trim() ? parseRawInput(t.value) : t.value));
       });
+      box.addEventListener('focusin', e => { if (/^measures\.\d+\.expr$/.test(e.target.dataset.study || '')) studyLastFormula = e.target.dataset.study; });
+      box.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input[data-build]')) box.querySelector('[data-study-build]').click(); });
+      box.addEventListener('toggle', e => { if (e.target.id === 'study-funcs') studyFuncsOpen = e.target.open; }, true);
       box.addEventListener('change', e => {
         const t = e.target;
         if (t.id === 'study-only-pass') { studyOnlyPass = t.checked; renderStudyResults(); return; }
@@ -4385,17 +4505,18 @@
           renderStudyPlot();
           return;
         }
-        if (t.id === 'study-preset') {
-          if (t.value === '') return;
-          const p = STUDY_PRESETS[+t.value], outs = core.usableOutputNames(config).names.filter(Boolean);
-          const signal = outs[outs.length - 1] || core.usableSensorNames(config).names.find(Boolean) || 'S0';
-          editStudy(st => {
-            const taken = new Set(st.measures.map(m => m.name));
-            let name = p.name;
-            for (let k = 2; taken.has(name); k++) name = `${p.name}${k}`;
-            st.measures.push({ ...core.defaultMeasure(name, p.expr(signal, `dof${dofLabel(st.dof)}`)), goal: p.goal, limit: p.limit });
-          });
-        } else if (t.tagName === 'SELECT' && t.dataset.study) {
+        if (t.dataset.build) {
+          if (t.tagName !== 'SELECT') return;
+          studyBuild[t.dataset.build] = t.value;
+          if (t.dataset.build === 'fn') {
+            const d = state.dofs[studyOf().dof];
+            studyBuild.nums = (STUDY_KINDS[t.value]?.numbers || []).map(([, v]) => (v === 'middle' ? fmtNum((d.from + d.to) / 2) : v));
+          }
+          renderStudyAdd();
+          studyEl().querySelector(`[data-build="${t.dataset.build}"]`).focus();
+          return;
+        }
+        if (t.tagName === 'SELECT' && t.dataset.study) {
           const path = t.dataset.study;
           editStudy(st => {
             if (path === 'dof') { st.dof = +t.value; if (st.across?.dof === st.dof) st.across = null; }
@@ -4424,6 +4545,18 @@
           renderSidebar();
           notifyConfigChange();
           renderStudySetup();
+        } else if ('studyBuild' in d) {
+          const kind = STUDY_KINDS[studyBuild.fn], expr = studyBuiltFormula();
+          editStudy(st => {
+            const taken = new Set(st.measures.map(m => m.name)), base = `${studyBuild.fn}_${studyBuild.x}`;
+            let name = base;
+            for (let k = 2; taken.has(name); k++) name = `${base}_${k}`;
+            st.measures.push({ ...core.defaultMeasure(name, expr), goal: kind.goal, limit: kind.limit ?? '' });
+          });
+          studyBuild.fn = '';
+          renderStudySetup();
+        } else if (d.studyInsert) {
+          insertIntoFormula(d.studyInsert);
         } else if (d.studyAdd) {
           editStudy(st => {
             const taken = new Set([...st.vary.map(v => v.param), ...config.dofs.filter(x => x.type === 'parameter').map(x => x.param)]);

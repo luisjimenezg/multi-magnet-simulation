@@ -193,6 +193,27 @@ export async function runCoreTests(core, THREE, request) {
     near(['min(S0)', 'max(S0)', 'maxabs(S0 - 1)', 'mean(S2)', 'rms(S0)', 'span(S2)', 'monotonic(S1)', 'monotonic(S2)', 'minslope(S2)', 'at(S2, 1.5)']
       .map(s => measure(s)), [-2, 2, 3, 2, Math.SQRT2, 4, 1, 0, 1, 2.5]);
   });
+  await test('measurements: variation, slopes and positions', () => {
+    near(['std(S0)', 'maxslope(S2)', 'crossing(S2, 2.5)', 'crossing(S0, 0.5)', 'crossing(S2, 4)', 'crossing(S0, 2)', 'posmin(S2)', 'posmax(S0)'].map(s => measure(s)),
+         [Math.SQRT2, 3, -1.5, 0.5, -2, 2, 0, 2]);
+    measureFails('crossing(S0, 9)', 'never reaches 9');
+  });
+  await test('measurements: other names, and hints for unknown functions', () => {
+    near(['average(S2)', 'avg(S2)', 'range(S2)'].map(s => measure(s)), [2, 2, 4]);
+    measureFails('averge(S0)', 'did you mean average()'); measureFails('MEAN(S0)', 'did you mean mean()'); measureFails('foobarbaz(S0)', "unknown function 'foobarbaz'");
+    const { error } = core.compileExpr('average(S0)');
+    if (!error.includes('Study tab')) throw new Error(error);
+  });
+  await test('measurements: explained for the design', () => {
+    const cfg = design({ outputs: [{ name: 'q', expr: '2*S0', unit: 'deg' }] }), why = src => core.explainMeasure(cfg, 0, src);
+    const q = why('average(q)');
+    same([q.calls.length, q.calls[0].says, q.unit, q.uses[0].expr, q.calls[0].still], [1, 'Average of `q` over the sweep', '°', '2*S0', null]);
+    same([why('mean(r)').calls[0].still, why('span(S0 - S1)').unit, why('span(S0*2)').unit, why('monotonic(S0)').unit], [['r'], 'mT', '', '']);
+    same([why('max(mean(S0), noise(max(S1, 2), 0.1))').calls.map(c => c.name), why('max(S0'), why('r').calls], [['mean', 'noise'], null, []]);
+    Object.entries(core.MEASURE_FUNCS).forEach(([fn, d]) => {
+      if (!d.group || !d.title || !d.says || !d.sig.startsWith(`${fn}(`) || (d.numbers || []).length !== d.args.split('c').length - 1) throw new Error(fn);
+    });
+  });
   await test('measurements: mixed with ordinary formulas, parameters and outputs', () => {
     near(measure('span(hx)/r + max(1, 3)'), 3.4);            // max of two numbers stays the ordinary function
     near(measure('max(max(S0, 0.5))'), 2); near(measure('min(max(S0, 0.5))'), 0.5);
@@ -274,6 +295,9 @@ export async function runCoreTests(core, THREE, request) {
     const cfg = study({ vary: [], measures: [{ name: 'lo', expr: 'max(dofB)', goal: 'max' }, { name: 'hi', expr: 'max(dofB)', goal: 'min' }] });
     cfg.dofs = design({ dofs }).dofs; cfg.study.across = { dof: 1, positions: 3 };
     same((await core.runStudy(cfg, [0, 5], request)).rows[0].values, [-4, 6]);
+    cfg.study.measures.push({ name: 'mid', expr: 'max(dofB)', goal: 'none', limit: 'ignored(' });
+    const { rows, measures } = await core.runStudy(cfg, [0, 5], request);
+    near(rows[0].values[2], 1); same([measures[2].limitValue, rows[0].pass], [null, null]);      // neither: the average, no limit
   });
   await test('study: an invalid variant is an error in its row only', async () => {
     const cfg = design({ params: [{ name: 'r', value: 10 }, { name: 'd', value: 5 }],
