@@ -155,7 +155,14 @@ def test_position(browser, base):
         texts, values = shown()
         return len(texts) == len(values) == curves and all(abs(a - b) <= 0.051 for a, b in zip(texts, values))
 
+    dots = plot.locator(".plot-cursor circle, .cursor-value")
+    check("nothing is marked until a slider is pointed at", dots.count() == 0 and not plot.locator(".plot-cursor").is_visible())
+    page.locator("#slider-0").hover()
     check("every curve has a dot and its value", plot.locator(".plot-cursor circle").count() == curves and matches(), shown())
+    page.mouse.move(5, 5)
+    page.wait_for_timeout(1000)
+    check("it goes away with the mouse", dots.count() == 0 and not plot.locator(".plot-cursor").is_visible())
+    plot.hover()
     grip = plot.locator(".plot-cursor rect").bounding_box()
     x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] * 0.9
     page.mouse.move(x, y)

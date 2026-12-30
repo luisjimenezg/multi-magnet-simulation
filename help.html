@@ -92,7 +92,7 @@ axes.</p>
   <li><strong>3D view (top right)</strong> — magnets are drawn red (north) and blue (south); sensors are
       an amber arrow (sensitive axis) with a ring in the sensor's colour. Drag to orbit, right-drag to pan, scroll to zoom.
       Hover a magnet or sensor to see its name.</li>
-  <li><strong>Field at the sensors</strong> — each sensor also shows what it measures, along its
+  <li><strong>Field at the sensors</strong> — while you point at a DOF slider or move it, each sensor shows what it measures, along its
       sensitive axis and in the colour of its curve. The solid arrow is the field at the current slider
       positions; it points backwards when the reading is negative. The translucent arrow is the range over
       the sweeps you have run. All sensors share one scale (the largest value known for this design has
@@ -380,7 +380,8 @@ in the plot and an empty CSV cell.</p>
   <li><strong>Simulate X</strong> — sweeps DOF X (see <a href="#help-dofs">How a sweep works</a>). It
       is disabled, with the reason shown next to it, while something blocks it: an expression error, no
       magnets or sensors, an empty range, a DOF that drives no fixture…</li>
-  <li><strong>Slider position</strong> — the vertical line marks where the slider is, with a dot on each
+  <li><strong>Slider position</strong> — while you point at a DOF slider or move it, or the mouse is over the
+      plot, a vertical line marks where the slider is, with a dot on each
       curve and the values next to the legend (narrow panels leave the values out). Drag the line, or
       click in the plot, to move the slider and the 3D view with it. A sweep holds the other DOFs still, so
       if you move one of them the curves no longer match the 3D view: the line turns dashed and the

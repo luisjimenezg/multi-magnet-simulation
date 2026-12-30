@@ -118,7 +118,7 @@ The app has three main areas:
 - **3D viewport (top right)** — interactive Three.js scene showing magnets (red=north, blue=south) and sensors (arrow + ring). Drag to orbit, scroll to zoom.
 - **Plot strip (bottom right)** — one Plotly chart per DOF showing the sensor readings across a sweep. Drag the horizontal divider to resize.
 
-**Field at the sensors** — each sensor shows its reading at the current slider positions as a solid
+**Field at the sensors** — while a DOF slider is hovered or moved, each sensor shows its reading at the current slider positions as a solid
 arrow along its sensitive axis (backwards = negative), over a translucent arrow for its range in the
 sweeps run so far. All sensors share one scale; hover one to read its value. The checkbox at the top
 right of the 3D view switches the arrows off.
@@ -436,7 +436,8 @@ value another slider is setting, so a slider's range doesn't move while you drag
    sensor — `sensor_0_mT`, or `sensor_0_<name>_mT` for a named sensor — then one per output shown in
    that sweep (`out_<name>`). Configs without names or outputs produce exactly the old columns.
 
-**The slider position is marked in the plots** by a vertical line, with a dot on each curve and the
+**The slider position is marked in the plots** while a DOF slider is hovered or moved, or the mouse is
+over the plot, by a vertical line, with a dot on each curve and the
 values next to the legend. Drag the line or click in the plot to move the slider. If another DOF has
 moved since the sweep, the line is dashed and has no values, because the curves no longer describe the
 position shown.
